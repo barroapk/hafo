@@ -2,6 +2,7 @@ import 'dart:math';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'jeu.dart';
 
 const dossier = 'assets/images/';
 
@@ -243,7 +244,7 @@ class _AccueilState extends State<Accueil> with TickerProviderStateMixin {
         child: Transform.scale(
           scale: bouton * (1 + .03 * sin(t * 4)),
           child: GestureDetector(
-            onTap: () => dire('Le jeu arrive à la prochaine étape !'),
+            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const Jeu())),
             child: Container(
               alignment: Alignment.center,
               decoration: BoxDecoration(
@@ -261,7 +262,7 @@ class _AccueilState extends State<Accueil> with TickerProviderStateMixin {
                       offset: Offset(0, 5))
                 ],
               ),
-              child: const Text('NIVEAU 1',
+              child: Text("NIVEAU $niveauActuel",
                   style: TextStyle(
                       fontSize: 28,
                       fontWeight: FontWeight.w900,
