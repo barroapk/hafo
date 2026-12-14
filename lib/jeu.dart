@@ -123,7 +123,8 @@ List<(int, int)> ordreGagnant(
     var poids = 1;
     if (beliers && e == 0 && r.suivant(10) < chanceBelier) {
       final apres = c[0] == 2 ? tot - p[0] : tot + 2;
-      if (apres <= 4 && (apres < 4 || paire(0))) poids = 2;
+      // le belier a toujours besoin de 2 places libres, meme pour un trio
+      if (tot <= 3 && apres <= 4 && (apres < 4 || paire(0))) poids = 2;
     }
     res.add((e, poids));
     if (c[e] == 2) {
@@ -257,6 +258,7 @@ bool verifier(Niveau n) {
     }
     b.cases.forEach(reste.remove);
     dort.removeWhere((a) => touche(a, b, n.w));
+    if (occupees(abri) + b.poids > 5) return false;
     ranger(abri, b);
     if (occupees(abri) >= 5) return false;
   }

@@ -13,7 +13,8 @@ String plancheDe(Bete b) =>
 const imagesJeu = [
   'a_mouton', 'a_poule', 'a_cochon', 'a_chevre', 'a_vache', 'a_belier',
   'a_hyene', 'd_grange', 'd_arbre', 'd_sapin', 'd_buisson', 'd_rocher',
-  'd_cloture', 'd_enclos',
+  'd_cloture', 'd_enclos', 'd_poussiere', 'd_herbe', 'd_fleur_b', 'd_fleur_r',
+  'd_fleur_j', 'feuille',
   'd_enclos_av', 'd_buches', 'd_elephant', 'd_barriere2', 'i_etoile', 'i_zed',
 ];
 
@@ -190,15 +191,17 @@ class Eclat {
 
 class Montee {
   final Offset p;
+  final String? texte; // null = une etoile perdue
   double age = 0;
-  Montee(this.p);
+  Montee(this.p, [this.texte]);
 }
 
-class Bulle {
+class Poussiere {
   Offset p;
-  final double rayon;
-  double vie = .8;
-  Bulle(this.p, this.rayon);
+  final Offset v;
+  final double rayon, duree;
+  double vie;
+  Poussiere(this.p, this.v, this.rayon, this.duree) : vie = duree;
 }
 
 class Jeu extends StatefulWidget {
@@ -216,9 +219,10 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
   final enclos = <Acteur>[], partants = <Acteur>[], retours = <Acteur>[];
   final eclats = <Eclat>[];
   final montees = <Montee>[];
-  final bulles = <Bulle>[];
+  final poussieres = <Poussiere>[];
+  double tRefus = 0, tGrange = 9;
   String bravo = '';
-  double tBravo = 9, tBulle = 0, dernierTrio = -99;
+  double tBravo = 9, tPouss = 0, dernierTrio = -99;
   int combo = 0;
   final reveils = <Bete, double>{};
   final hasard = Random();
@@ -263,7 +267,9 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
     retours.clear();
     eclats.clear();
     montees.clear();
-    bulles.clear();
+    poussieres.clear();
+    tRefus = 0;
+    tGrange = 9;
     tBravo = 9;
     combo = 0;
     dernierTrio = -99;
@@ -301,6 +307,8 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
     partants.removeWhere((a) {
       if (a.marche) return false;
       eclater(a.p, 5);
+      montees.add(Montee(a.p, '+1'));
+      tGrange = 0;
       return true;
     });
     retours.removeWhere((a) => !a.marche);
@@ -315,32 +323,43 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
     }
     montees.removeWhere((m) => m.age > 1);
     tBravo += dt;
-    mousser(dt);
+    tGrange += dt;
+    tRefus = max(0.0, tRefus - dt);
+    soulever(dt);
     vue.value++;
   }
 
-  // des bulles derriere les animaux qui courent sur la piste
-  void mousser(double dt) {
-    for (final b in bulles) {
-      b.vie -= dt;
-      b.p += Offset(0, -9 * dt);
+  // de la poussiere derriere les animaux qui courent
+  void nuage(Offset p, double taille, [int n = 1]) {
+    for (var i = 0; i < n; i++) {
+      poussieres.add(Poussiere(
+          p +
+              Offset((hasard.nextDouble() - .5) * taille * .5,
+                  (hasard.nextDouble() - .2) * taille * .3),
+          Offset((hasard.nextDouble() - .5) * 26,
+              -6 - hasard.nextDouble() * 16),
+          taille * (.17 + hasard.nextDouble() * .15),
+          .45 + hasard.nextDouble() * .35));
     }
-    bulles.removeWhere((b) => b.vie <= 0);
-    final g = geo;
-    if (g == null) return;
-    tBulle += dt;
-    if (tBulle < .035) return;
-    tBulle = 0;
-    for (final a in [...enclos, ...partants]) {
-      if (!a.marche || g.plateau.contains(g.local(a.p))) continue;
-      if (a.p.dy > g.yEnclos - g.slot * .5) continue;
-      bulles.add(Bulle(
+  }
+
+  void soulever(double dt) {
+    for (final d in poussieres) {
+      d.vie -= dt;
+      d.p += d.v * dt;
+    }
+    poussieres.removeWhere((d) => d.vie <= 0);
+    tPouss += dt;
+    if (tPouss < .045) return;
+    tPouss = 0;
+    for (final a in [...enclos, ...partants, ...retours]) {
+      if (!a.marche) continue;
+      nuage(
           a.p -
               Offset(pasX[a.dir].toDouble(), pasY[a.dir].toDouble()) *
-                  (a.taille * .38) +
-              Offset((hasard.nextDouble() - .5) * a.taille * .25,
-                  (hasard.nextDouble() - .5) * a.taille * .25),
-          3 + hasard.nextDouble() * g.tw * .22));
+                  (a.taille * .34) +
+              Offset(0, a.taille * .1),
+          a.taille);
     }
   }
 
@@ -365,7 +384,7 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
       if (trio.any((a) => a.marche)) continue;
       if (trio.first.fete < 0) {
         for (final a in trio) {
-          a.fete = .8;
+          a.fete = .55;
           eclater(a.p, 6);
         }
         HapticFeedback.lightImpact();
@@ -430,6 +449,8 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
     var k = 0;
     for (final x in enclos) {
       if (x == a) break;
+      // un trio qui s'en va ne compte plus pour les nouveaux
+      if (a.groupe == 0 && x.groupe > 0) continue;
       k += x.b.poids;
     }
     final i = min(k + (a.b.poids - 1) / 2, capacite - 1.0);
@@ -501,9 +522,32 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
     if (choisi != null) jouer(choisi);
   }
 
+  // reste-t-il un animal qui peut avancer et entrer dans l'abri ?
+  bool coupPossible() {
+    final pris = <int>{
+      ...niv.rochers,
+      for (final b in etat.plateau) ...b.cases
+    };
+    return etat.plateau.any((b) =>
+        !etat.dormeurs.contains(b) &&
+        occupees(etat.abri) + b.poids <= capacite &&
+        !b.chemin.any(pris.contains));
+  }
+
   void jouer(Bete b) {
     final g = geo!;
     if (retours.any((a) => a.b == b)) return;
+    if (occupees(etat.abri) + b.poids > capacite) {
+      HapticFeedback.heavyImpact();
+      montees.add(Montee(g.centreBete(b), 'Il faut 2 places libres !'));
+      setState(() {
+        secoue = b;
+        gene = null;
+        tSecoue = .6;
+        tRefus = 1.2;
+      });
+      return;
+    }
     int? obstacle;
     for (final c in b.chemin) {
       if (niv.rochers.contains(c) ||
@@ -540,6 +584,7 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
         reveils[d] = .7;
       }
     }
+    nuage(g.centreBete(b), g.tBete(b), 6);
     final a = Acteur(b, g.centreBete(b), g.tBete(b));
     enclos.add(a);
     if (meme == 2) {
@@ -561,6 +606,8 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
       defaite(true);
     } else if (etat.plateau.isEmpty) {
       victoire();
+    } else if (!coupPossible()) {
+      defaite(true);
     }
   }
 
@@ -636,7 +683,12 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
       Column(mainAxisSize: MainAxisSize.min, children: [
         Vignette(abriPlein ? 'a_hyene' : 'a_mouton',
             pose: abriPlein ? 0 : 1, taille: 130),
-        Text(abriPlein ? "L'abri est plein." : 'Trois erreurs.',
+        Text(
+            !abriPlein
+                ? 'Trois erreurs.'
+                : occupees(etat.abri) >= capacite
+                    ? "L'abri est plein."
+                    : 'Le bélier n\'a pas ses 2 places.',
             style: const TextStyle(fontSize: 17)),
       ]),
       (c) => [
@@ -731,7 +783,7 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
       8: 'Les rochers bloquent le passage.',
       15: 'La chèvre avance d\'une case, puis tourne du côté de sa tête.',
       30: 'Le cochon endormi se réveille quand un voisin part.',
-      45: 'Le bélier compte comme un mouton et prend 2 places.',
+      45: 'Le bélier compte comme un mouton, mais il lui faut 2 places libres.',
     };
     final message = messages[niveauActuel];
     if (message == null || !mounted) return;
@@ -851,7 +903,66 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
       c.drawRRect(bord, trait(const Color(0x96FFF0C8), 3));
     });
 
-    // le decor autour : arbres, clotures blanches, grange
+    // un cadre en bois autour du damier, avec de petits clous dores
+    incline(() {
+      final cadre = RRect.fromRectAndRadius(
+          g.plateau.inflate(6), Radius.circular(g.tw * 1.6));
+      // ombre douce a l'interieur
+      for (var i = 0; i < 4; i++) {
+        c.drawRRect(cadre.deflate(6 + i * 3.0),
+            trait(Color.fromRGBO(90, 40, 0, .14 - i * .03), 3.5));
+      }
+      c.drawRRect(cadre.shift(const Offset(0, 4)),
+          trait(const Color(0x55401800), 9));
+      c.drawRRect(cadre, trait(const Color(0xFF8A4E22), 9));
+      c.drawRRect(cadre, trait(const Color(0xFFCB8A4C), 6));
+      c.drawRRect(cadre.deflate(1.4), trait(const Color(0xAAFFE3AE), 1.4));
+      final tourCadre = (Path()..addRRect(cadre)).computeMetrics().first;
+      final nb = (tourCadre.length / 42).floor();
+      for (var i = 0; i < nb; i++) {
+        final o = tourCadre.getTangentForOffset(tourCadre.length * i / nb)!.position;
+        c.drawCircle(o, 3.2, Paint()..color = const Color(0xFF7A4210));
+        c.drawCircle(o, 2.3, Paint()..color = const Color(0xFFFFD45A));
+        c.drawCircle(o - const Offset(.7, .7), .9,
+            Paint()..color = const Color(0xFFFFF6C8));
+      }
+      // lumiere du soleil sur le plateau
+      c.drawRRect(
+          bord,
+          Paint()
+            ..shader = ui.Gradient.linear(
+                g.plateau.topLeft,
+                g.plateau.bottomRight,
+                const [Color(0x38FFF8D0), Color(0x00FFF8D0), Color(0x22803000)],
+                const [0, .5, 1]));
+    });
+
+    // touffes d'herbe et fleurs au bord de la piste
+    final lisiere =
+        (Path()..addRRect(aire.inflate(3))).computeMetrics().first;
+    for (var d = 0.0; d < lisiere.length; d += 17) {
+      final o = g.ecran(lisiere.getTangentForOffset(d)!.position);
+      if (cour.outerRect.contains(o)) continue;
+      final sorte = r.nextInt(9);
+      final nom = sorte == 0
+          ? 'd_fleur_b'
+          : sorte == 1
+              ? 'd_fleur_j'
+              : sorte == 2
+                  ? 'd_fleur_r'
+                  : 'd_herbe';
+      final im = art[nom]!;
+      final lg = l * (.03 + r.nextDouble() * .025);
+      poserImage(
+          c,
+          nom,
+          Rect.fromCenter(
+              center: o + Offset(r.nextDouble() * 6 - 3, r.nextDouble() * 4 - 2),
+              width: lg,
+              height: lg * im.height / im.width));
+    }
+
+    // les clotures blanches
     void pied(String nom, double x, double y, double largeur,
         {double angle = 0}) {
       final im = art[nom]!;
@@ -865,23 +976,8 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
     }
 
     final hp = g.hautPiste;
-    final toit = g
-        .ecran(Offset(g.plateau.left, g.piste.top - g.tw * .55))
-        .dy;
     pied('d_cloture', l * .42, hp - g.tw * .45, l * .22, angle: -.25);
     pied('d_cloture', l * .60, hp - g.tw * 1.55, l * .2, angle: -.3);
-    pied('d_sapin', l * .24, toit - g.tw * .9, l * .12);
-    pied('d_arbre', l * .06, toit + 4, l * .3);
-    poserImage(c, 'd_grange', g.grange);
-    pied('d_buches', l * .95, hp + 2, l * .08);
-    pied('d_arbre', 0, ht * .56, l * .14);
-    pied('d_arbre', l * 1.01, ht * .36, l * .16);
-    pied('d_buisson', l, ht * .66, l * .11);
-    pied('d_buisson', 0, ht * .28, l * .1);
-    pied('d_arbre', 0, ht + 14, l * .3);
-    pied('d_buisson', l * .19, ht + 4, l * .2);
-    pied('d_arbre', l, ht + 16, l * .3);
-    pied('d_buisson', l * .81, ht + 4, l * .2);
 
     for (final rocher in niv.pierres) {
       poserImage(
@@ -895,9 +991,6 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
                   art['d_rocher']!.height /
                   art['d_rocher']!.width));
     }
-    for (var i = 0; i < g.places; i++) {
-      poserImage(c, 'd_enclos', caseEnclos(g, i));
-    }
     return enregistreur.endRecording();
   }
 
@@ -905,6 +998,135 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
       center: Offset(g.xEnclos(i.toDouble()), g.yEnclos - g.slot * .04),
       width: g.slot * 1.3,
       height: g.slot * 1.4);
+
+  // ---------- decor vivant ----------
+  // arbres qui bougent au vent, grange qui sursaute, ombres de nuages
+  void jardin(Canvas c, Geo g) {
+    final l = g.taille.width, ht = g.taille.height;
+    for (var i = 0; i < 2; i++) {
+      final o = Offset((t * (11 + i * 6) + i * l * .9) % (l * 2) - l * .5,
+          ht * (.22 + i * .42));
+      c.drawCircle(
+          o,
+          l * .42,
+          Paint()
+            ..shader = ui.Gradient.radial(o, l * .42,
+                const [Color(0x22082800), Color(0x00082800)]));
+    }
+    var n = 0;
+    void plante(String nom, double x, double y, double largeur,
+        [double vent = .028]) {
+      final im = art[nom]!;
+      final haut = largeur * im.height / im.width;
+      n++;
+      c.save();
+      c.translate(x, y);
+      c.rotate(sin(t * 1.3 + n * 1.7) * vent);
+      poserImage(
+          c, nom, Rect.fromLTWH(-largeur / 2, -haut, largeur, haut));
+      c.restore();
+    }
+
+    final hp = g.hautPiste;
+    final toit = g.ecran(Offset(g.plateau.left, g.piste.top - g.tw * .55)).dy;
+    plante('d_sapin', l * .24, toit - g.tw * .9, l * .12, .04);
+    plante('d_arbre', l * .06, toit + 4, l * .3);
+    final k = tGrange < .45 ? sin(tGrange / .45 * pi) : 0.0;
+    c.save();
+    c.translate(g.grange.center.dx, g.grange.bottom);
+    c.scale(1 + k * .06, 1 + k * .1);
+    poserImage(
+        c,
+        'd_grange',
+        Rect.fromLTWH(-g.grange.width / 2, -g.grange.height, g.grange.width,
+            g.grange.height));
+    c.restore();
+    plante('d_buches', l * .95, hp + 2, l * .08, 0);
+    plante('d_arbre', 0, ht * .56, l * .14);
+    plante('d_arbre', l * 1.01, ht * .36, l * .16);
+    plante('d_buisson', l, ht * .66, l * .11, .045);
+    plante('d_buisson', 0, ht * .28, l * .1, .045);
+    plante('d_arbre', 0, ht + 14, l * .3);
+    plante('d_buisson', l * .19, ht + 4, l * .2, .045);
+    plante('d_arbre', l, ht + 16, l * .3);
+    plante('d_buisson', l * .81, ht + 4, l * .2, .045);
+  }
+
+  // feuilles qui volent et papillons
+  void airVivant(Canvas c, Geo g) {
+    final l = g.taille.width, ht = g.taille.height;
+    for (var i = 0; i < 5; i++) {
+      final k = (t / (7 + i) + i * .37) % 1;
+      final depart = Offset(i.isEven ? l * .08 : l * .96, ht * (.05 + i * .11));
+      final o = depart +
+          Offset((i.isEven ? 1 : -1) * k * l * .3 + sin(k * 14 + i) * 16,
+              k * ht * .3);
+      c.save();
+      c.translate(o.dx, o.dy);
+      c.rotate(sin(k * 9 + i) * 1.6);
+      poserImage(c, 'feuille', const Rect.fromLTWH(-8, -5, 16, 10),
+          alpha: sin(k * pi).clamp(0.0, 1.0));
+      c.restore();
+    }
+    const teintes = [Color(0xFFFF7BAC), Color(0xFFFFD93D), Color(0xFF9B8CFF)];
+    for (var i = 0; i < 3; i++) {
+      Offset vol(double u) => Offset(
+          l * (.5 + .47 * sin(u * (.21 + i * .04) + i * 2.1)),
+          ht * (.42 + .34 * sin(u * (.13 + i * .05) + i * 4.2)) +
+              sin(u * 2.3 + i) * 14);
+      final o = vol(t), avant = vol(t + .1) - vol(t);
+      final aile = .25 + .75 * sin(t * 15 + i).abs();
+      c.save();
+      c.translate(o.dx, o.dy);
+      c.rotate(atan2(avant.dy, avant.dx) + pi / 2);
+      for (final sens in [-1.0, 1.0]) {
+        c.drawOval(Rect.fromLTWH(sens > 0 ? 0.0 : -9 * aile, -8, 9 * aile, 10),
+            Paint()..color = teintes[i]);
+        c.drawOval(Rect.fromLTWH(sens > 0 ? 0.0 : -7 * aile, 0, 7 * aile, 7),
+            Paint()..color = Color.lerp(teintes[i], Colors.white, .35)!);
+      }
+      c.drawLine(
+          const Offset(0, -6),
+          const Offset(0, 6),
+          Paint()
+            ..color = const Color(0xFF4A2410)
+            ..strokeWidth = 2
+            ..strokeCap = StrokeCap.round);
+      c.restore();
+    }
+  }
+
+  // les places de l'abri : libres ou occupees, et le belier sur ses 2 places
+  void places(Canvas c, Geo g) {
+    final pris = occupees(etat.abri);
+    for (final a in enclos) {
+      if (a.b.poids != 2 || a.marche) continue;
+      final cadre = RRect.fromRectAndRadius(
+          Rect.fromCenter(
+              center: Offset(a.p.dx, g.yEnclos),
+              width: g.slot * 1.92,
+              height: g.slot * 1.22),
+          Radius.circular(g.slot * .2));
+      c.drawRRect(
+          cadre,
+          Paint()
+            ..color = Color.fromRGBO(255, 210, 60, .65 + .3 * sin(t * 4))
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 3);
+    }
+    for (var i = 0; i < g.places; i++) {
+      final o = Offset(g.xEnclos(i.toDouble()), g.yEnclos + g.slot * .62);
+      var couleur =
+          i < pris ? const Color(0xFFFF8A1E) : const Color(0xFF8CE04A);
+      if (tRefus > 0 && i >= pris && sin(tRefus * 22) > 0) {
+        couleur = const Color(0xFFFF2D2D);
+      }
+      c.drawCircle(o, g.slot * .11, Paint()..color = const Color(0xFF5A2E0C));
+      c.drawCircle(o, g.slot * .078, Paint()..color = couleur);
+      c.drawCircle(o - Offset(g.slot * .025, g.slot * .03), g.slot * .022,
+          Paint()..color = const Color(0xCCFFFFFF));
+    }
+  }
 
   // ---------- dessin anime ----------
   // un animal (ou un decor) pose en p, penche de l'angle demande
@@ -931,9 +1153,15 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
     final reveil = reveils[b];
     if (reveil != null) {
       saut = sin((1 - reveil / .7) * pi * 2).abs() * g.s * .22;
-    } else if (!dort && (t + b.pos * 2.9) % 41 < .45) {
-      saut = sin((t + b.pos * 2.9) % 41 / .45 * pi) * g.s * .14;
+    } else if (!dort) {
+      // petits sauts (les poussins plus souvent)
+      final rythme = b.espece == poule ? 7.0 : 31.0;
+      final u = (t + b.pos * 2.9) % rythme;
+      if (u < .45) saut = sin(u / .45 * pi) * g.s * .16;
     }
+    var angle = penche;
+    final v = (t + b.pos * 1.7) % 17;
+    if (!dort && v < .9) angle += sin(v * 18) * .07 * (1 - v / .9);
     if (b == secoue && tSecoue > 0) {
       final k = (.6 - tSecoue) / .6;
       final avant =
@@ -944,7 +1172,7 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
         o += Offset(sin((k - .4) * pi * 12) * g.s * .14 * (1 - k) / .6, 0);
       }
     }
-    penchant(c, base + o - Offset(0, saut), penche, () {
+    penchant(c, base + o - Offset(0, saut), angle, () {
       poserAnimal(c, plancheDe(b), pose, b.dir, Offset.zero, g.tBete(b),
           alpha: arrivee, etire: 1 + .02 * sin(t * 2.4 + phase));
     });
@@ -968,7 +1196,24 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
     ecrire(c, '×2', p, s * .2, Colors.white);
   }
 
-  void ecrire(Canvas c, String texte, Offset p, double taille, Color couleur) {
+  void ecrire(Canvas c, String texte, Offset p, double taille, Color couleur,
+      [Color? contour]) {
+    if (contour != null) {
+      final bordure = TextPainter(
+          text: TextSpan(
+              text: texte,
+              style: TextStyle(
+                  fontSize: taille,
+                  fontWeight: FontWeight.w900,
+                  foreground: Paint()
+                    ..style = PaintingStyle.stroke
+                    ..strokeWidth = taille * .16
+                    ..strokeJoin = StrokeJoin.round
+                    ..color = contour)),
+          textDirection: TextDirection.ltr)
+        ..layout();
+      bordure.paint(c, p - Offset(bordure.width / 2, bordure.height / 2));
+    }
     final tp = TextPainter(
         text: TextSpan(
             text: texte,
@@ -987,7 +1232,7 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
         ? 2 + pas.floor() % 2
         : ((t + a.b.pos * .7) % 3.1 < .15 ? 1 : 0);
     var saut = a.marche ? sin(pas * pi).abs() * a.taille * .05 : 0.0;
-    if (a.fete > 0) saut = sin(a.fete / .8 * pi * 2).abs() * a.taille * .35;
+    if (a.fete > 0) saut = sin(a.fete / .55 * pi * 2).abs() * a.taille * .35;
     // droit dans les enclos, penche ailleurs
     final angle = a.p.dy > g.yEnclos - g.slot * .6 ? 0.0 : penche;
     penchant(c, a.p - Offset(0, saut), angle, () {
@@ -1002,6 +1247,10 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
     final g = geo;
     if (g == null || fond == null) return;
     c.drawPicture(fond!);
+    jardin(c, g);
+    for (var i = 0; i < g.places; i++) {
+      poserImage(c, 'd_enclos', caseEnclos(g, i));
+    }
     if (gene != null) {
       c.drawCircle(
           g.centre(gene!),
@@ -1068,20 +1317,11 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
       ));
     }
     dessins.sort((x, y) => x.$1.compareTo(y.$1));
-    for (final b in bulles) {
-      final a = (b.vie / .8).clamp(0.0, 1.0);
-      final rayon = b.rayon * (1.25 - a * .35);
-      c.drawCircle(b.p, rayon,
-          Paint()..color = Color.fromRGBO(200, 235, 255, .45 * a));
-      c.drawCircle(
-          b.p,
-          rayon,
-          Paint()
-            ..color = Color.fromRGBO(255, 255, 255, .9 * a)
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = 1.3);
-      c.drawCircle(b.p - Offset(rayon * .35, rayon * .35), rayon * .25,
-          Paint()..color = Color.fromRGBO(255, 255, 255, a));
+    for (final d in poussieres) {
+      final k = 1 - d.vie / d.duree;
+      poserImage(c, 'd_poussiere',
+          Rect.fromCircle(center: d.p, radius: d.rayon * (.7 + k * 1.2)),
+          alpha: ((1 - k) * 1.2).clamp(0.0, 1.0));
     }
     for (final d in dessins) {
       d.$2();
@@ -1089,6 +1329,8 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
     for (var i = 0; i < g.places; i++) {
       poserImage(c, 'd_enclos_av', caseEnclos(g, i));
     }
+    places(c, g);
+    airVivant(c, g);
     final h = tHyene;
     if (h != null) {
       final k = Curves.easeOut.transform((h / 1.2).clamp(0.0, 1.0));
@@ -1127,13 +1369,31 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
       final p = Offset(g.taille.width / 2,
           g.milieu.dy - tBravo * g.s);
       final taille = max(1.0, g.taille.width * .13 * k);
-      ecrire(c, bravo, p + const Offset(2, 4), taille,
-          Color.fromRGBO(120, 50, 0, alpha));
-      ecrire(c, bravo, p, taille, Color.fromRGBO(255, 222, 40, alpha));
+      ecrire(c, bravo, p + const Offset(0, 5), taille,
+          Color.fromRGBO(90, 30, 0, alpha), Color.fromRGBO(90, 30, 0, alpha));
+      ecrire(c, bravo, p, taille, Color.fromRGBO(255, 222, 40, alpha),
+          Color.fromRGBO(255, 255, 255, alpha));
     }
     for (final m in montees) {
-      final p = m.p - Offset(0, g.s * (.3 + m.age));
-      final alpha = (1 - m.age).clamp(0.0, 1.0);
+      final p = m.p - Offset(0, g.s * (.3 + m.age * 1.4));
+      final alpha = ((1 - m.age) * 1.8).clamp(0.0, 1.0);
+      final texte = m.texte;
+      if (texte != null) {
+        final refus = texte != '+1';
+        final x = refus
+            ? p.dx.clamp(g.taille.width * .34, g.taille.width * .66)
+            : p.dx;
+        ecrire(
+            c,
+            texte,
+            Offset(x, p.dy),
+            refus ? g.s * .62 : g.s * .75,
+            refus
+                ? Color.fromRGBO(220, 30, 20, alpha)
+                : Color.fromRGBO(255, 205, 20, alpha),
+            Color.fromRGBO(255, 255, 255, alpha));
+        continue;
+      }
       poserImage(c, 'i_etoile',
           Rect.fromCircle(center: p, radius: g.s * .28), alpha: alpha);
       ecrire(c, '-1', p + Offset(g.s * .45, 0), g.s * .34,
@@ -1248,6 +1508,23 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
       body: Stack(children: [
         Positioned.fill(
             child: Image.asset('${dossier}herbe_fond.webp', fit: BoxFit.cover)),
+        // soleil en haut a gauche, bords plus sombres
+        const Positioned.fill(
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: RadialGradient(
+                center: Alignment(-.6, -.7),
+                radius: 1.6,
+                colors: [
+                  Color(0x55FFF3A8),
+                  Color(0x00FFF3A8),
+                  Color(0x66103000)
+                ],
+                stops: [0, .45, 1],
+              ),
+            ),
+          ),
+        ),
         Positioned.fill(
           child: SafeArea(
           child: !pret
@@ -1273,7 +1550,9 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
                         left: 0,
                         right: 0,
                         bottom: 12,
-                        child: FittedBox(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 22),
+                          child: FittedBox(
                           fit: BoxFit.scaleDown,
                           child: Row(
                               mainAxisSize: MainAxisSize.min,
@@ -1313,6 +1592,7 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
                                     ]),
                               ),
                             ]),
+                        ),
                         ),
                       ),
                     ]);

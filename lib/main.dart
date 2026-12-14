@@ -70,6 +70,7 @@ class _AccueilState extends State<Accueil> with TickerProviderStateMixin {
     super.initState();
     chargerArt([
       'mouton', 'lion', 'girafe', 'oiseau', 'branche', 'feuillage', 'd_herbe',
+      'touffe', 'feuille',
       'd_fleur_b', 'd_fleur_r', 'd_fleur_j', 'd_buisson',
     ]).then((_) {
       if (mounted) setState(() {});
@@ -116,21 +117,42 @@ class _AccueilState extends State<Accueil> with TickerProviderStateMixin {
             -patte * .12 - queue * (sin(temps * 3.2) + 1) * .09);
   }
 
-  // ----- la girafe mange les feuilles -----
-  double get couGirafe {
-    final c = temps % 7;
-    if (c < .6) return .17 * doux(c / .6);
-    if (c < 3.2) return .17 + sin(c * 9) * .022;
-    if (c < 4.0) return .17 - .25 * doux((c - 3.2) / .8);
-    if (c < 5.8) return -.08 + sin((c - 4) * 3.5) * .03;
-    return -.08 * (1 - doux((c - 5.8) / 1.2));
+  // ----- la girafe tend le cou, mord les feuilles, puis les mache -----
+  double get cycleGirafe => temps % 8;
+  // 0 = au repos, 1 = le museau dans les feuilles
+  double get allonge {
+    final c = cycleGirafe;
+    if (c < 1.3) return doux(c / 1.3);
+    if (c < 2.5) return 1;
+    if (c < 3.6) return 1 - doux((c - 2.5) / 1.1);
+    return 0;
   }
 
+  // les coups de machoire quand elle arrache les feuilles
+  double get morsure {
+    final c = cycleGirafe;
+    if (c < 1.3 || c > 2.5) return 0;
+    return sin((c - 1.3) / 1.2 * pi * 3).abs();
+  }
+
+  // ce qui reste dans la bouche (1 puis mange petit a petit)
+  double get bouchee {
+    final c = cycleGirafe;
+    if (c < 1.9 || c > 6.0) return 0;
+    if (c < 3.6) return 1;
+    return 1 - (c - 3.6) / 2.4;
+  }
+
+  bool get mache => cycleGirafe > 3.0 && cycleGirafe < 6.0;
+
   Offset girafe(double u, double v) {
-    final c = temps % 7;
-    final bouche =
-        zone(u, v, .77, .74, .12) * (c < 3.2 ? sin(temps * 12) : 0.0);
-    return Offset(bouche * .006, bouche * .045);
+    // la tete s'avance, la base du cou reste derriere le buisson
+    final tete = doux((u - .10) / .50);
+    final bouche = zone(u, v, .76, .80, .13) *
+        (mache ? sin(temps * 14).abs() : morsure);
+    final machoire = mache ? zone(u, v, .80, .66, .25) * sin(temps * 14) : 0.0;
+    return Offset(tete * allonge * .13 + machoire * .008,
+        tete * allonge * .02 + bouche * .05);
   }
 
   Offset oiseau(double u, double v) {
@@ -215,6 +237,55 @@ class _AccueilState extends State<Accueil> with TickerProviderStateMixin {
     );
   }
 
+  // les feuilles dans la bouche, et celle qui tombe
+  List<Widget> feuillesMangees(double w, double yGirafe) {
+    final image = art['feuille'], tete = art['girafe'];
+    if (image == null || tete == null) return const [];
+    final lg = w * .48, ht = lg * tete.height / tete.width;
+    // la place de la bouche, en suivant le mouvement du cou
+    final d = girafe(.76, .77);
+    final pivot = Offset(lg * .075, ht * .95);
+    final p = Offset((.76 + d.dx) * lg, (.77 + d.dy) * ht) - pivot;
+    final a = allonge * .06;
+    final bouche = Offset(-w * .05 + allonge * w * .055, yGirafe) +
+        pivot +
+        Offset(p.dx * cos(a) - p.dy * sin(a), p.dx * sin(a) + p.dy * cos(a));
+    Widget une(Offset o, double taille, double angle, double alpha) =>
+        Positioned(
+          left: o.dx,
+          top: o.dy - taille * .3,
+          width: taille,
+          height: taille * image.height / image.width,
+          child: IgnorePointer(
+            child: Opacity(
+              opacity: alpha.clamp(0.0, 1.0),
+              child: Transform.rotate(
+                angle: angle,
+                alignment: Alignment.centerLeft,
+                child: RawImage(image: image, fit: BoxFit.fill),
+              ),
+            ),
+          ),
+        );
+    final reste = bouchee;
+    final secoue = mache ? sin(temps * 14) * .18 : 0.0;
+    final c = cycleGirafe;
+    return [
+      if (reste > 0)
+        for (var i = 0; i < 3; i++)
+          une(bouche, w * (.035 + .055 * reste), -.45 + i * .5 + secoue, 1),
+      // une feuille s'echappe et tombe en tournant
+      if (c > 2.4 && c < 4.8)
+        une(
+            bouche +
+                Offset(sin((c - 2.4) * 4) * w * .03,
+                    (c - 2.4) * (c - 2.4) * w * .055),
+            w * .055,
+            (c - 2.4) * 3,
+            (4.8 - c) * 1.5),
+    ];
+  }
+
   Widget ombre(double cx, double cy, double largeur) => Positioned(
         left: cx - largeur / 2,
         top: cy - largeur * .09,
@@ -293,17 +364,24 @@ class _AccueilState extends State<Accueil> with TickerProviderStateMixin {
         bottom: 0,
         child: Image.asset('${dossier}fond.webp', fit: BoxFit.fitWidth),
       ),
-      // girafe : son cou sort de derriere l'arbre
-      animal('girafe', -w * .05, yGirafe, w * .48,
+      animal('branche', w * .47, h * .47, w * .56),
+      // les feuilles que la girafe vient brouter, au bout de la branche
+      plante(
+          'touffe',
+          w * .50,
+          yGirafe + w * .41,
+          w * .22 * (1 - bouchee * .14),
+          balance: sin(t * 1.3) * .03 + morsure * sin(t * 40) * .07),
+      animal('girafe', -w * .05 + allonge * w * .055, yGirafe, w * .48,
           bouge: girafe,
-          angle: couGirafe,
+          angle: allonge * .06,
           pivot: const Alignment(-.85, .9),
           yeux: yeuxGirafe,
           paupiere: const Color(0xFFFDC93B),
-          ferme: cligne(4.1, 1.3)),
-      plante('feuillage', w * .02, yGirafe + w * .62, w * .40,
+          ferme: cligne(4.1, 1.3) || (mache && temps % 1.6 < .5)),
+      ...feuillesMangees(w, yGirafe),
+      plante('feuillage', w * .05, yGirafe + w * .57, w * .44,
           balance: sin(t * 1.3) * .015),
-      animal('branche', w * .47, h * .47, w * .56),
       animal(
           'oiseau',
           w * (.60 - vol * .62),
