@@ -16,6 +16,7 @@ jobs:
         with:
           channel: stable
       - run: flutter create --platforms=android --org com.kounadia --project-name hafo .
+      - run: cp -r icone/res/. android/app/src/main/res/
       - run: sed -i 's/android:label="hafo"/android:label="HAFO"/' android/app/src/main/AndroidManifest.xml
       - run: flutter pub get
       - run: flutter build apk --release
