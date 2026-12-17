@@ -11,20 +11,28 @@ import 'match.dart';
 final imagesAventure = [
   'b_loup',
   for (final n in nomsAnimaux) 'b_$n',
-  'ile_ferme_flou',
-  'ile_verger_flou',
-  'i_etoile',
+  'f_ferme', 'f_verger', 'f_soir', 'u_verre', 'o_glace', 'o_buisson',
+  'o_caisse', 'o_chaines', 'u_etoile', 'u_piece', 'm_joie', 'm_pense',
+  'm_triste', 'm_surpris',
 ];
 
-String imageAnimal(Piece q) =>
-    q.special == loup ? 'b_loup' : 'b_${nomsAnimaux[q.type]}';
+String imageAnimal(Piece q) {
+  if (q.estObstacle) return q.type == caisse ? 'o_caisse' : 'o_buisson';
+  return q.special == loup ? 'b_loup' : 'b_${nomsAnimaux[q.type]}';
+}
 
-// les bonus que l'on paie avec des pattes d'or
-enum Bonus { marteau, tornade, hurlement }
+// les bonus, payes en pattes d'or
+enum Bonus { annuler, fusee, arcenciel, marteau }
 
-const prixBonus = [1, 1, 2];
-const nomsBonus = ['Coup de patte', 'Tornade', 'Hurlement'];
-const iconesBonus = ['🐾', '🌪️', '🐺'];
+const prixBonus = [1, 2, 3, 1];
+const imagesBonus = ['u_annuler', 'u_fusee', 'u_arcenciel', 'u_marteau'];
+const nomsBonus = ['Annuler', 'Fusée', 'Arc-en-ciel', 'Coup de marteau'];
+const aideBonus = [
+  'Annule ton dernier coup.',
+  'Touche un animal : sa ligne et sa colonne explosent.',
+  'Touche un animal : toute sa couleur disparaît.',
+  'Touche un animal ou un obstacle : il est cassé.',
+];
 // combien de combinaisons pour gagner une patte d'or
 const combinaisonsParPatte = 15;
 
@@ -45,12 +53,13 @@ class Partant {
 
 class Etincelle {
   Offset p, v;
-  double vie;
+  double vie, angle;
   final double duree, taille;
   final Color c;
-  final bool etoile;
-  Etincelle(this.p, this.v, this.duree, this.taille, this.c, this.etoile)
-      : vie = duree;
+  final int forme; // 0 rond, 1 etoile, 2 eclat (bois, feuille, maillon)
+  Etincelle(this.p, this.v, this.duree, this.taille, this.c, this.forme)
+      : vie = duree,
+        angle = 0;
 }
 
 class Bulle {
@@ -88,16 +97,22 @@ class _AventureState extends State<Aventure>
   late NiveauA niv;
   late Grille g;
   late int coups;
+  Grille? avant;
+  int coupsAvant = 0;
   var pret = false, occupe = false, fini = false, secours = false;
+  var alerteCoups = false;
   int? choisi, depart;
   Offset? debutDoigt;
   Bonus? bonusActif;
   double t = 0, dernierCoup = 0, tSecousse = 0;
   (int, int)? indice;
   int manche = 0, pattesVues = 0;
+  // la mascotte : image, phrase, moment
+  (String, String, double)? reaction;
   final mouv = <int, Glisse>{};
   final apparus = <int, double>{};
   final atterris = <int, double>{};
+  final abimes = <int, double>{};
   final partants = <Partant>[];
   final etincelles = <Etincelle>[];
   final bulles = <Bulle>[];
@@ -133,18 +148,21 @@ class _AventureState extends State<Aventure>
     manche++;
     niv = fabriquerA(niveauActuel);
     g = Grille(niv.w, niv.h, niv.forme, niv.glace, niv.couleurs,
-        niveauActuel * 131 + manche * 7);
+        niveauActuel * 131 + manche * 7, niv.obst);
     coups = niv.coups;
+    avant = null;
     pattesVues = 0;
     occupe = false;
     fini = false;
     secours = false;
+    alerteCoups = false;
     choisi = null;
     bonusActif = null;
     indice = null;
-    mouv.clear();
-    apparus.clear();
-    atterris.clear();
+    reaction = null;
+    for (final l in [mouv, apparus, atterris, abimes]) {
+      l.clear();
+    }
     partants.clear();
     etincelles.clear();
     bulles.clear();
@@ -169,7 +187,8 @@ class _AventureState extends State<Aventure>
     for (final e in etincelles) {
       e.vie -= dt;
       e.p += e.v * dt;
-      e.v = e.v * (1 - 1.8 * dt) + Offset(0, e.etoile ? 260 * dt : 60 * dt);
+      e.angle += dt * 9;
+      e.v = e.v * (1 - 1.8 * dt) + Offset(0, e.forme == 0 ? 60 * dt : 380 * dt);
     }
     etincelles.removeWhere((e) => e.vie <= 0);
     partants.removeWhere((p) => t - p.debut > .35);
@@ -181,6 +200,7 @@ class _AventureState extends State<Aventure>
     // une idee si le joueur hesite
     if (pret && !occupe && !fini && t - dernierCoup > 6 && indice == null) {
       indice = g.trouverCoup();
+      if (indice != null) reagir('m_pense', 'Essaie ici !');
     }
     vue.value++;
   }
@@ -188,9 +208,13 @@ class _AventureState extends State<Aventure>
   Future<void> pause(double s) =>
       Future.delayed(Duration(milliseconds: (s * 1000).round()));
 
+  void reagir(String image, String texte) => reaction = (image, texte, t);
+
   // ---------- reperes ----------
-  Offset caseG(int i) => Offset((i % niv.w).toDouble(), (i ~/ niv.w).toDouble());
-  Offset versEcran(Offset g) => Offset(ox + (g.dx + .5) * c, oy + (g.dy + .5) * c);
+  Offset caseG(int i) =>
+      Offset((i % niv.w).toDouble(), (i ~/ niv.w).toDouble());
+  Offset versEcran(Offset p) =>
+      Offset(ox + (p.dx + .5) * c, oy + (p.dy + .5) * c);
   Offset centre(int i) => versEcran(caseG(i));
   int? caseSous(Offset o) {
     final x = ((o.dx - ox) / c).floor(), y = ((o.dy - oy) / c).floor();
@@ -199,7 +223,8 @@ class _AventureState extends State<Aventure>
     return niv.forme[i] ? i : null;
   }
 
-  void glisser(Piece q, Offset de, Offset a, double duree, {bool chute = false}) {
+  void glisser(Piece q, Offset de, Offset a, double duree,
+      {bool chute = false}) {
     mouv[q.id] = Glisse(de, a, t, duree, chute);
   }
 
@@ -213,18 +238,24 @@ class _AventureState extends State<Aventure>
     indice = null;
     dernierCoup = t;
     if (!g.valide(a, b)) {
-      // aller-retour : ca ne marche pas
+      // aller-retour : ca ne marche pas (ou il est enchaine)
       HapticFeedback.selectionClick();
-      glisser(qa, caseG(a), caseG(b), .13);
-      glisser(qb, caseG(b), caseG(a), .13);
-      await pause(.14);
-      glisser(qa, caseG(b), caseG(a), .16);
-      glisser(qb, caseG(a), caseG(b), .16);
+      if (qa.estObstacle || qa.chaine) {
+        abimes[qa.id] = t;
+      } else {
+        glisser(qa, caseG(a), caseG(b), .13);
+        glisser(qb, caseG(b), caseG(a), .13);
+        await pause(.14);
+        glisser(qa, caseG(b), caseG(a), .16);
+        glisser(qb, caseG(a), caseG(b), .16);
+      }
       await pause(.17);
       occupe = false;
       return;
     }
     HapticFeedback.lightImpact();
+    avant = g.copie();
+    coupsAvant = coups;
     setState(() => coups--);
     glisser(qa, caseG(a), caseG(b), .16);
     glisser(qb, caseG(b), caseG(a), .16);
@@ -232,10 +263,17 @@ class _AventureState extends State<Aventure>
     final combo = g.estCombo(a, b);
     g.echanger(a, b);
     final e = combo ? g.combo(a, b) : g.etape(1, [a, b]);
-    if (combo) tSecousse = .25;
+    if (combo) {
+      tSecousse = .25;
+      reagir('m_surpris', 'Quel combo !');
+    }
     await cascade(e);
     occupe = false;
     dernierCoup = t;
+    if (!fini && coups == 5 && !alerteCoups) {
+      alerteCoups = true;
+      reagir('m_pense', 'Plus que 5 coups !');
+    }
     verifierFin();
   }
 
@@ -251,8 +289,8 @@ class _AventureState extends State<Aventure>
     }
     if (chaine >= 3) feliciter(chaine);
     if (!fini && g.trouverCoup() == null) {
-      bulles.add(Bulle(Offset(ecran.width / 2, oy + niv.h * c / 2), 'Mélange !',
-          t, 34, const Color(0xFF7FD6FF)));
+      bulles.add(Bulle(Offset(ecran.width / 2, oy + niv.h * c / 2),
+          'Mélange !', t, 34, const Color(0xFF7FD6FF)));
       await pause(.4);
       g.melanger();
       for (var i = 0; i < niv.w * niv.h; i++) {
@@ -265,15 +303,32 @@ class _AventureState extends State<Aventure>
   }
 
   void feliciter(int chaine) {
-    const mots = ['Bien !', 'Super !', 'Génial !', 'Incroyable !', 'Hurlement !!'];
+    const mots = [
+      'Bien !', 'Super !', 'Génial !', 'Incroyable !', 'Hurlement !!'
+    ];
     final mot = mots[min(chaine - 3, mots.length - 1)];
-    bulles.add(Bulle(Offset(ecran.width / 2, oy + niv.h * c * .45), mot, t, 44,
-        const Color(0xFFFFE14A)));
+    bulles.add(Bulle(Offset(ecran.width / 2, oy + niv.h * c * .45), mot, t,
+        44, const Color(0xFFFFE14A)));
+    if (chaine >= 4) reagir('m_joie', mot);
     HapticFeedback.mediumImpact();
   }
 
-  Color couleurDe(Piece q) =>
-      q.special == loup ? Colors.white : Color(couleursAnimaux[q.type]);
+  Color couleurDe(Piece q) {
+    if (q.estObstacle) {
+      return q.type == caisse ? const Color(0xFFC98A3E) : const Color(0xFF6BD13A);
+    }
+    return q.special == loup ? Colors.white : Color(couleursAnimaux[q.type]);
+  }
+
+  void eclats(Offset o, int n, Color col, int forme, double force) {
+    for (var k = 0; k < n; k++) {
+      final a = hasard.nextDouble() * pi * 2;
+      final v = force * (.5 + hasard.nextDouble());
+      etincelles.add(Etincelle(o, Offset(cos(a), sin(a) - .6) * v,
+          .45 + hasard.nextDouble() * .35,
+          c * (.07 + hasard.nextDouble() * .08), col, forme));
+    }
+  }
 
   Future<void> montrer(Effacement e) async {
     var somme = Offset.zero;
@@ -281,32 +336,39 @@ class _AventureState extends State<Aventure>
       final o = centre(i);
       somme += o;
       partants.add(Partant(q, o, t));
-      for (var k = 0; k < 3; k++) {
-        final a = hasard.nextDouble() * pi * 2, v = 60 + hasard.nextDouble() * 140;
-        etincelles.add(Etincelle(o, Offset(cos(a), sin(a)) * v,
-            .45 + hasard.nextDouble() * .3, c * (.08 + hasard.nextDouble() * .08),
-            couleurDe(q), k == 0));
-      }
+      eclats(o, 2, couleurDe(q), 0, 140);
+      eclats(o, 1, Colors.white, 1, 160);
     }
     for (final (i, sp, cibles) in e.effets) {
       final col = sp == loup ? Colors.white : const Color(0xFFFFF4C2);
-      rayons.add(Rayon(sp, centre(i), [for (final d in cibles) centre(d)], t, col));
+      rayons.add(Rayon(
+          sp, centre(i), [for (final d in cibles) centre(d)], t, col));
       if (sp == bombe || sp == loup) tSecousse = .2;
     }
     for (final (_, q) in e.crees) {
       apparus[q.id] = t;
     }
     for (final i in e.glaceCassee) {
+      eclats(centre(i), 6, const Color(0xFFCFF3FF), 2, 170);
+    }
+    for (final i in e.abimes) {
+      final q = g.p[i];
+      if (q != null) abimes[q.id] = t;
+      eclats(centre(i), 4, const Color(0xFFC98A3E), 2, 150);
+    }
+    for (final (i, q) in e.casses) {
       final o = centre(i);
-      for (var k = 0; k < 5; k++) {
-        final a = hasard.nextDouble() * pi * 2, v = 80 + hasard.nextDouble() * 120;
-        etincelles.add(Etincelle(o, Offset(cos(a), sin(a)) * v, .5,
-            c * (.06 + hasard.nextDouble() * .07), const Color(0xFFCFF3FF), false));
+      if (q.estObstacle) {
+        partants.add(Partant(q, o, t));
+        eclats(o, 9, couleurDe(q), 2, 200);
+      } else {
+        // la chaine se brise
+        eclats(o, 8, const Color(0xFFFFC21A), 2, 190);
       }
     }
     for (final i in e.liberes) {
-      liberes.add(Libere(niv.couleurs[hasard.nextInt(niv.couleurs.length)],
-          centre(i), t));
+      liberes.add(Libere(
+          niv.couleurs[hasard.nextInt(niv.couleurs.length)], centre(i), t));
     }
     if (e.partis.isNotEmpty && e.points > 0) {
       bulles.add(Bulle(somme / e.partis.length.toDouble(), '+${e.points}', t,
@@ -315,6 +377,7 @@ class _AventureState extends State<Aventure>
     if (e.crees.any((x) => x.$2.special == loup)) {
       bulles.add(Bulle(Offset(ecran.width / 2, oy + niv.h * c * .3),
           'Loup Blanc !', t, 40, Colors.white));
+      reagir('m_surpris', 'Waouh, un Loup Blanc !');
     }
     // la jauge des combinaisons donne des pattes d'or
     final gagnees = g.combinaisons ~/ combinaisonsParPatte;
@@ -322,8 +385,8 @@ class _AventureState extends State<Aventure>
       pattes += gagnees - pattesVues;
       pattesVues = gagnees;
       sauver();
-      bulles.add(Bulle(Offset(ecran.width * .2, ecran.height - 110),
-          '+1 🐾', t, 30, const Color(0xFFFFD54A)));
+      bulles.add(Bulle(Offset(ecran.width - 60, ecran.height - 120),
+          '+1 patte d\'or', t, 24, const Color(0xFFFFD54A)));
       HapticFeedback.mediumImpact();
     }
     if (mounted) setState(() {});
@@ -345,35 +408,77 @@ class _AventureState extends State<Aventure>
   }
 
   // ---------- les bonus ----------
+  void choisirBonus(Bonus b) {
+    if (occupe || fini) return;
+    final prix = prixBonus[b.index];
+    if (pattes < prix) {
+      montrerPattes();
+      return;
+    }
+    HapticFeedback.selectionClick();
+    if (b == Bonus.annuler) {
+      final av = avant;
+      if (av == null) {
+        reagir('m_pense', 'Rien à annuler !');
+        return;
+      }
+      setState(() {
+        pattes -= prix;
+        g = av;
+        coups = coupsAvant;
+        avant = null;
+        mouv.clear();
+        for (final q in g.p) {
+          if (q != null) apparus[q.id] = t;
+        }
+      });
+      sauver();
+      reagir('m_joie', 'On recommence ce coup !');
+      return;
+    }
+    setState(() => bonusActif = bonusActif == b ? null : b);
+  }
+
   Future<void> utiliserBonus(Bonus b, int i) async {
     final q = g.p[i];
     if (q == null || occupe || fini) return;
     final prix = prixBonus[b.index];
     if (pattes < prix) return;
     occupe = true;
+    avant = null;
     setState(() {
       pattes -= prix;
       bonusActif = null;
     });
     sauver();
     HapticFeedback.heavyImpact();
+    tSecousse = .22;
+    final x = i % niv.w, y = i ~/ niv.w;
     switch (b) {
       case Bonus.marteau:
-        tSecousse = .2;
+        if (q.estObstacle) q.vie = 1;
         await cascade(g.effacer([i], const {}, 1));
-      case Bonus.tornade:
-        g.melanger();
-        for (var k = 0; k < niv.w * niv.h; k++) {
-          final p = g.p[k];
-          if (p != null) apparus[p.id] = t;
+      case Bonus.fusee:
+        rayons.add(Rayon(rayeH, centre(i), const [], t, Colors.white));
+        rayons.add(Rayon(rayeV, centre(i), const [], t, Colors.white));
+        await cascade(g.effacer([
+          for (var k = 0; k < niv.w; k++) y * niv.w + k,
+          for (var k = 0; k < niv.h; k++) k * niv.w + x,
+        ], const {}, 1));
+      case Bonus.arcenciel:
+        if (q.estObstacle || q.special == loup) {
+          await cascade(g.effacer([i], const {}, 1));
+        } else {
+          final cibles = [
+            for (var k = 0; k < niv.w * niv.h; k++)
+              if (g.typ(k) == q.type) k
+          ];
+          rayons.add(Rayon(loup, centre(i), [for (final d in cibles) centre(d)],
+              t, Colors.white));
+          await cascade(g.effacer(cibles, const {}, 1));
         }
-        await pause(.4);
-        await cascade(g.etape(1));
-      case Bonus.hurlement:
-        q.special = loup;
-        apparus[q.id] = t;
-        bulles.add(Bulle(centre(i), 'Awouuu !', t, 30, Colors.white));
-        await pause(.5);
+      case Bonus.annuler:
+        break;
     }
     occupe = false;
     dernierCoup = t;
@@ -383,8 +488,10 @@ class _AventureState extends State<Aventure>
   // ---------- objectifs et fin ----------
   bool objectifAtteint() => switch (niv.objectif) {
         Objectif.score => g.score >= niv.quantite,
-        Objectif.collecte => niv.cibles.every((k) => g.collecte[k] >= niv.quantite),
+        Objectif.collecte =>
+          niv.cibles.every((k) => g.collecte[k] >= niv.quantite),
         Objectif.glace => g.glace.every((x) => x == 0),
+        Objectif.obstacles => g.obstaclesRestants == 0,
       };
 
   int etoilesGagnees() {
@@ -412,8 +519,9 @@ class _AventureState extends State<Aventure>
     fini = true;
     final m = manche;
     HapticFeedback.mediumImpact();
-    bulles.add(Bulle(Offset(ecran.width / 2, oy + niv.h * c * .4), 'Bravo !', t,
-        52, const Color(0xFFFFE14A)));
+    bulles.add(Bulle(Offset(ecran.width / 2, oy + niv.h * c * .4), 'Bravo !',
+        t, 52, const Color(0xFFFFE14A)));
+    reagir('m_joie', 'On a réussi !');
     await pause(1.0);
     // le hurlement final : chaque coup restant lance un animal raye
     var n = 0;
@@ -422,7 +530,7 @@ class _AventureState extends State<Aventure>
       if (n < 12) {
         final libres = [
           for (var i = 0; i < niv.w * niv.h; i++)
-            if (g.p[i] != null && g.p[i]!.special == aucun) i
+            if (g.p[i] != null && g.p[i]!.special == aucun && !g.p[i]!.chaine) i
         ];
         if (libres.isNotEmpty) {
           final i = libres[hasard.nextInt(libres.length)];
@@ -439,48 +547,52 @@ class _AventureState extends State<Aventure>
     }
     if (!mounted || m != manche) return;
     final etoiles = etoilesGagnees();
+    // la recompense : des pattes d'or la premiere fois, selon les etoiles
+    final dejaFait = etoilesDe(niveauActuel) > 0;
+    final cadeau = dejaFait ? 0 : etoiles;
+    pattes += cadeau;
     noterEtoiles(niveauActuel, etoiles);
     await pause(.4);
     if (!mounted) return;
-    await panneau<void>(
-      context,
-      'Niveau $niveauActuel réussi !',
+    await fenetre(
+      'Niveau réussi !',
       Column(mainAxisSize: MainAxisSize.min, children: [
         Row(
           mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.end,
           children: [
             for (var k = 0; k < 3; k++)
               TweenAnimationBuilder<double>(
                 tween: Tween<double>(begin: 0.0, end: 1.0),
                 duration: Duration(milliseconds: 500 + k * 350),
                 curve: Curves.elasticOut,
-                builder: (_, v, enfant) => Transform.scale(
-                    scale: k < etoiles ? v : 1, child: enfant),
+                builder: (_, v, enfant) =>
+                    Transform.scale(scale: k < etoiles ? v : 1, child: enfant),
                 child: Opacity(
                   opacity: k < etoiles ? 1 : .25,
                   child: Padding(
                     padding: EdgeInsets.only(bottom: k == 1 ? 14 : 0),
-                    child: Image.asset('${dossier}i_etoile.webp',
-                        width: k == 1 ? 74 : 58),
+                    child: Image.asset('${dossier}u_etoile.webp',
+                        width: k == 1 ? 72 : 56),
                   ),
                 ),
               ),
           ],
         ),
-        const SizedBox(height: 8),
-        Text('${g.score} points',
-            style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w900)),
+        Text('${g.score} points', style: styleBrun(24)),
         if (g.libres > 0)
-          Text('${g.libres} bébés libérés de la glace',
-              style: const TextStyle(fontSize: 15)),
-        Text('🐾 $pattes pattes d\'or', style: const TextStyle(fontSize: 15)),
+          Text('${g.libres} bébés libérés de la glace', style: styleBrun(14)),
+        if (cadeau > 0) ...[
+          const SizedBox(height: 4),
+          Row(mainAxisSize: MainAxisSize.min, children: [
+            Image.asset('${dossier}u_coffre_ouvert.webp', height: 64),
+            const SizedBox(width: 6),
+            Text('+$cadeau', style: styleBrun(26)),
+            Image.asset('${dossier}u_piece.webp', height: 30),
+          ]),
+        ],
       ]),
-      (ctx) => [
-        Bouton3D(
-          action: () => Navigator.pop(ctx),
-          enfant: const Text('Niveau suivant', style: texteBouton),
-        ),
-      ],
+      [('u_btn_vert', 'Niveau suivant', null)],
     );
     if (!mounted) return;
     setState(() {
@@ -494,34 +606,26 @@ class _AventureState extends State<Aventure>
   Future<void> defaite() async {
     fini = true;
     final m = manche;
-    await pause(.6);
+    reagir('m_triste', 'Oh non…');
+    await pause(1.0);
     if (!mounted || m != manche) return;
-    final plus = await panneau<bool>(
-      context,
+    final choix = await fenetre(
       'Plus de coups !',
       Column(mainAxisSize: MainAxisSize.min, children: [
-        Image.asset('${dossier}b_loup.webp', height: 110),
-        const SizedBox(height: 6),
+        Image.asset('${dossier}m_triste.webp', height: 110),
+        const SizedBox(height: 4),
         Text(texteObjectif(),
-            textAlign: TextAlign.center, style: const TextStyle(fontSize: 16)),
+            textAlign: TextAlign.center, style: styleBrun(15)),
       ]),
-      (ctx) => [
-        Bouton3D(
-          haut: const Color(0xFFFFB74D),
-          bas: const Color(0xFFE06A12),
-          action: () => Navigator.pop(ctx, false),
-          enfant: const Text('Réessayer', style: texteBouton),
-        ),
-        if (!secours && pattes >= 3)
-          Bouton3D(
-            action: () => Navigator.pop(ctx, true),
-            enfant: const Text('+5 coups (3 🐾)', style: texteBouton),
-          ),
+      [
+        if (!secours && pattes >= 3) ('u_btn_vert', '+5 coups (3)', 'u_piece'),
+        ('u_btn_orange', 'Réessayer', null),
       ],
     );
     if (!mounted || m != manche) return;
+    final plus = !secours && pattes >= 3 && choix == 0;
     setState(() {
-      if (plus == true) {
+      if (plus) {
         pattes -= 3;
         sauver();
         secours = true;
@@ -531,7 +635,11 @@ class _AventureState extends State<Aventure>
         charger();
       }
     });
-    if (plus != true) presenter();
+    if (plus) {
+      reagir('m_joie', 'Encore 5 coups !');
+    } else {
+      presenter();
+    }
   }
 
   String texteObjectif() => switch (niv.objectif) {
@@ -540,6 +648,8 @@ class _AventureState extends State<Aventure>
           'Ramasse ${niv.quantite} × ${niv.cibles.map((k) => nomsAnimaux[k]).join(' et ')} en ${niv.coups} coups.',
         Objectif.glace =>
           'Brise toute la glace et libère les bébés en ${niv.coups} coups.',
+        Objectif.obstacles =>
+          'Casse les ${niv.quantite} obstacles (buissons, caisses, chaînes) en ${niv.coups} coups.',
       };
 
   Future<void> presenter() async {
@@ -547,8 +657,13 @@ class _AventureState extends State<Aventure>
     final m = manche;
     await pause(.7);
     if (!mounted || m != manche) return;
-    await panneau<void>(
-      context,
+    final images = switch (niv.objectif) {
+      Objectif.collecte => [for (final k in niv.cibles) 'b_${nomsAnimaux[k]}'],
+      Objectif.glace => ['o_glace'],
+      Objectif.obstacles => ['o_buisson', 'o_caisse', 'o_chaines'],
+      Objectif.score => ['u_etoile'],
+    };
+    await fenetre(
       'Niveau $niveauActuel',
       Column(mainAxisSize: MainAxisSize.min, children: [
         if (niv.sorte >= difficile)
@@ -557,29 +672,150 @@ class _AventureState extends State<Aventure>
                   color: Color(0xFFE53935),
                   fontWeight: FontWeight.w900,
                   letterSpacing: 1.5)),
-        const SizedBox(height: 6),
-        Wrap(spacing: 6, children: [
-          for (final k in niv.objectif == Objectif.collecte
-              ? niv.cibles
-              : [niv.couleurs.first])
-            Image.asset(
-                niv.objectif == Objectif.collecte
-                    ? '${dossier}b_${nomsAnimaux[k]}.webp'
-                    : '${dossier}b_loup.webp',
-                height: 76),
+        const SizedBox(height: 4),
+        Wrap(spacing: 8, children: [
+          for (final im in images) Image.asset('$dossier$im.webp', height: 64),
         ]),
         const SizedBox(height: 8),
         Text(texteObjectif(),
-            textAlign: TextAlign.center, style: const TextStyle(fontSize: 17)),
+            textAlign: TextAlign.center, style: styleBrun(16)),
       ]),
-      (ctx) => [
-        Bouton3D(
-          action: () => Navigator.pop(ctx),
-          enfant: const Text('Jouer !', style: texteBouton),
-        ),
-      ],
+      [('u_btn_vert', 'Jouer !', null)],
     );
     dernierCoup = t;
+    reagir('m_joie', 'À toi de jouer !');
+  }
+
+  void montrerPattes() {
+    fenetre(
+      'Pattes d\'or',
+      Column(mainAxisSize: MainAxisSize.min, children: [
+        Image.asset('${dossier}u_coffre.webp', height: 90),
+        const SizedBox(height: 6),
+        Text('Tu as $pattes pattes d\'or.', style: styleBrun(18)),
+        const SizedBox(height: 6),
+        Text(
+            'Chaque combinaison (animal spécial, combo, cascade) remplit la jauge. '
+            '$combinaisonsParPatte combinaisons = 1 patte d\'or. '
+            'Chaque niveau réussi pour la première fois en donne aussi.',
+            textAlign: TextAlign.center,
+            style: styleBrun(14)),
+        const SizedBox(height: 8),
+        for (final b in Bonus.values)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: Row(children: [
+              Image.asset('$dossier${imagesBonus[b.index]}.webp', width: 34),
+              const SizedBox(width: 6),
+              Expanded(
+                  child: Text('${aideBonus[b.index]} (${prixBonus[b.index]})',
+                      style: styleBrun(12))),
+            ]),
+          ),
+      ]),
+      [('u_btn_vert', 'Compris', null)],
+    );
+  }
+
+  // ---------- les fenetres en bois et parchemin ----------
+  TextStyle styleBrun(double taille) => TextStyle(
+      fontSize: taille,
+      fontWeight: FontWeight.w900,
+      color: const Color(0xFF6B3410));
+
+  Widget texteContour(String texte, double taille,
+          {Color couleur = Colors.white}) =>
+      Stack(children: [
+        Text(texte,
+            style: TextStyle(
+                fontSize: taille,
+                fontWeight: FontWeight.w900,
+                foreground: Paint()
+                  ..style = PaintingStyle.stroke
+                  ..strokeWidth = taille * .18
+                  ..strokeJoin = StrokeJoin.round
+                  ..color = const Color(0xFF5A2A0C))),
+        Text(texte,
+            style: TextStyle(
+                fontSize: taille,
+                fontWeight: FontWeight.w900,
+                color: couleur)),
+      ]);
+
+  Widget boutonPilule(String image, String texte, String? icone, VoidCallback action) =>
+      GestureDetector(
+        onTap: () {
+          HapticFeedback.selectionClick();
+          action();
+        },
+        child: SizedBox(
+          width: 210,
+          height: 66,
+          child: Stack(alignment: Alignment.center, children: [
+            Positioned.fill(
+                child: Image.asset('$dossier$image.webp', fit: BoxFit.fill)),
+            Row(mainAxisSize: MainAxisSize.min, children: [
+              texteContour(texte, 21),
+              if (icone != null) ...[
+                const SizedBox(width: 4),
+                Image.asset('$dossier$icone.webp', height: 26),
+              ],
+            ]),
+          ]),
+        ),
+      );
+
+  // une fenetre : parchemin, ruban rouge pour le titre, gros boutons.
+  // Renvoie le numero du bouton touche.
+  Future<int?> fenetre(String titre, Widget corps,
+      List<(String, String, String?)> boutons) {
+    return showGeneralDialog<int>(
+      context: context,
+      barrierDismissible: false,
+      barrierColor: const Color(0x99101A40),
+      transitionDuration: const Duration(milliseconds: 380),
+      pageBuilder: (ctx, _, __) => Center(
+        child: Material(
+          color: Colors.transparent,
+          child: SizedBox(
+            width: min(MediaQuery.of(ctx).size.width - 24, 380),
+            child: Stack(clipBehavior: Clip.none, children: [
+              Positioned.fill(
+                  top: 30,
+                  child: Image.asset('${dossier}u_parchemin.webp',
+                      fit: BoxFit.fill)),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(34, 96, 34, 40),
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  corps,
+                  const SizedBox(height: 14),
+                  for (var k = 0; k < boutons.length; k++)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: boutonPilule(boutons[k].$1, boutons[k].$2,
+                          boutons[k].$3, () => Navigator.pop(ctx, k)),
+                    ),
+                ]),
+              ),
+              Positioned(
+                top: 0,
+                left: 6,
+                right: 6,
+                height: 100,
+                child: Stack(alignment: const Alignment(0, -.25), children: [
+                  Positioned.fill(
+                      child: Image.asset('${dossier}u_ruban.webp',
+                          fit: BoxFit.contain)),
+                  FittedBox(child: texteContour(titre, 24)),
+                ]),
+              ),
+            ]),
+          ),
+        ),
+      ),
+      transitionBuilder: (ctx, a, _, enfant) => Transform.scale(
+          scale: Curves.easeOutBack.transform(a.value), child: enfant),
+    );
   }
 
   // ---------- le doigt ----------
@@ -606,7 +842,9 @@ class _AventureState extends State<Aventure>
 
   void glisserDoigt(Offset o) {
     final d = depart, o0 = debutDoigt;
-    if (d == null || o0 == null || occupe || fini || bonusActif != null) return;
+    if (d == null || o0 == null || occupe || fini || bonusActif != null) {
+      return;
+    }
     final v = o - o0;
     if (v.distance < c * .35) return;
     final x = d % niv.w, y = d ~/ niv.w;
@@ -636,7 +874,7 @@ class _AventureState extends State<Aventure>
                   ..style = PaintingStyle.stroke
                   ..strokeWidth = taille * .18
                   ..strokeJoin = StrokeJoin.round
-                  ..color = Color.fromRGBO(40, 20, 80, a))),
+                  ..color = Color.fromRGBO(90, 42, 12, a))),
         textDirection: TextDirection.ltr)
       ..layout();
     bord.paint(cv, p - Offset(bord.width / 2, bord.height / 2));
@@ -652,25 +890,30 @@ class _AventureState extends State<Aventure>
     tp.paint(cv, p - Offset(tp.width / 2, tp.height / 2));
   }
 
+  String get fond => const ['f_ferme', 'f_verger', 'f_soir'][
+      (niveauActuel - 1) ~/ 15 % 3];
+
   void peindre(Canvas cv, Size taille) {
     if (!pret) return;
-    // le fond : l'ile floue, un peu assombrie
-    final fond = (niveauActuel - 1) ~/ 20 % 2 == 0 ? 'ile_ferme_flou' : 'ile_verger_flou';
+    // le decor de la ferme, net, qui remplit l'ecran
     final im = art[fond]!;
     final k = max(taille.width / im.width, taille.height / im.height);
-    final rect = Rect.fromCenter(
-        center: taille.center(Offset.zero),
-        width: im.width * k,
-        height: im.height * k);
-    poserImage(cv, fond, rect);
-    cv.drawRect(Offset.zero & taille, Paint()..color = const Color(0x33102050));
+    poserImage(
+        cv,
+        fond,
+        Rect.fromCenter(
+            center: taille.center(Offset.zero),
+            width: im.width * k,
+            height: im.height * k));
     if (tSecousse > 0) {
       final f = tSecousse * 18;
-      cv.translate((hasard.nextDouble() - .5) * f, (hasard.nextDouble() - .5) * f);
+      cv.translate(
+          (hasard.nextDouble() - .5) * f, (hasard.nextDouble() - .5) * f);
     }
     dessinerPlateau(cv);
     dessinerAnimaux(cv);
     dessinerEffets(cv);
+    dessinerMascotte(cv);
   }
 
   void dessinerPlateau(Canvas cv) {
@@ -679,77 +922,52 @@ class _AventureState extends State<Aventure>
     for (var i = 0; i < w * niv.h; i++) {
       if (!niv.forme[i]) continue;
       cadre.addRRect(RRect.fromRectAndRadius(
-          Rect.fromCenter(center: centre(i), width: c * 1.12, height: c * 1.12),
-          Radius.circular(c * .28)));
+          Rect.fromCenter(center: centre(i), width: c * 1.16, height: c * 1.16),
+          Radius.circular(c * .3)));
     }
-    // un cadre de verre lumineux autour du plateau
+    // un cadre bleu lumineux autour du plateau
     cv.drawPath(
-        cadre,
+        cadre.shift(Offset(0, c * .1)),
         Paint()
-          ..color = const Color(0x66FFFFFF)
-          ..maskFilter = MaskFilter.blur(BlurStyle.normal, c * .18));
-    cv.drawPath(cadre, Paint()..color = const Color(0xCC1B2A6B));
-    for (var i = 0; i < w * niv.h; i++) {
-      if (!niv.forme[i]) continue;
-      final r = Rect.fromCenter(center: centre(i), width: c * .96, height: c * .96);
-      final clair = ((i % w) + (i ~/ w)).isEven;
-      cv.drawRRect(RRect.fromRectAndRadius(r, Radius.circular(c * .2)),
-          Paint()..color = clair ? const Color(0x3399C8FF) : const Color(0x1F99C8FF));
-      final gl = g.glace[i];
-      if (gl > 0) {
-        // la glace : un bloc bleu clair, plus epais avec 2 couches
-        final rr = RRect.fromRectAndRadius(r.deflate(c * .02), Radius.circular(c * .18));
-        cv.drawRRect(
-            rr,
-            Paint()
-              ..shader = ui.Gradient.linear(r.topLeft, r.bottomRight, gl == 2
-                  ? const [Color(0xFFB8ECFF), Color(0xFF5FB8F0)]
-                  : const [Color(0xFFE4F8FF), Color(0xFF9ED8F7)]));
-        cv.drawRRect(
-            rr.deflate(c * .06),
-            Paint()
-              ..style = PaintingStyle.stroke
-              ..strokeWidth = c * .04
-              ..color = const Color(0xAAFFFFFF));
-        // un reflet
-        cv.drawLine(
-            r.topLeft + Offset(c * .2, c * .55),
-            r.topLeft + Offset(c * .55, c * .2),
-            Paint()
-              ..strokeWidth = c * .07
-              ..strokeCap = StrokeCap.round
-              ..color = const Color(0x99FFFFFF));
-        if (gl == 1) {
-          // des fissures : bientot cassee
-          final f = Paint()
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = c * .025
-            ..color = const Color(0xAA4A9AD0);
-          final o = r.center;
-          cv.drawPath(
-              Path()
-                ..moveTo(o.dx + c * .38, o.dy - c * .3)
-                ..lineTo(o.dx + c * .1, o.dy - c * .02)
-                ..lineTo(o.dx + c * .2, o.dy + c * .18)
-                ..lineTo(o.dx - c * .05, o.dy + c * .38),
-              f);
-        }
-      }
-    }
+          ..color = const Color(0x66000000)
+          ..maskFilter = MaskFilter.blur(BlurStyle.normal, c * .2));
+    cv.drawPath(cadre, Paint()..color = const Color(0xFF2B7BE0));
     cv.drawPath(
         cadre,
         Paint()
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 2
-          ..color = const Color(0x99FFFFFF));
+          ..strokeWidth = c * .07
+          ..color = const Color(0xFFBFE6FF));
+    for (var i = 0; i < w * niv.h; i++) {
+      if (!niv.forme[i]) continue;
+      final r = Rect.fromCenter(center: centre(i), width: c * .98, height: c * .98);
+      // une case de verre
+      poserImage(cv, 'u_verre', r,
+          alpha: ((i % w) + (i ~/ w)).isEven ? .95 : .8);
+      final gl = g.glace[i];
+      if (gl > 0) {
+        // la glace : epaisse avec 2 couches, fissuree avec 1
+        poserImage(cv, 'o_glace', r.deflate(c * .02), alpha: gl == 2 ? 1 : .75);
+        if (gl == 2) {
+          cv.drawRRect(
+              RRect.fromRectAndRadius(r.deflate(c * .06), Radius.circular(c * .16)),
+              Paint()
+                ..style = PaintingStyle.stroke
+                ..strokeWidth = c * .06
+                ..color = const Color(0xCCFFFFFF));
+        }
+      }
+    }
   }
 
   Offset positionDe(Piece q, int i) {
     final m = mouv[q.id];
     if (m == null) return caseG(i);
-    final k = ((t - m.debut) / m.duree).clamp(0.0, 1.0);
     if (t < m.debut) return m.de;
-    final u = m.chute ? Curves.easeInQuad.transform(k) : Curves.easeInOut.transform(k);
+    final k = ((t - m.debut) / m.duree).clamp(0.0, 1.0);
+    final u = m.chute
+        ? Curves.easeInQuad.transform(k)
+        : Curves.easeInOut.transform(k);
     return Offset.lerp(m.de, m.a, u)!;
   }
 
@@ -757,23 +975,31 @@ class _AventureState extends State<Aventure>
     final w = niv.w;
     // les animaux qui arrivent du ciel restent dans le cadre
     cv.save();
-    cv.clipRect(Rect.fromLTWH(ox - c * .1, oy - c * .1, w * c + c * .2, niv.h * c + c * .2));
+    cv.clipRect(Rect.fromLTWH(
+        ox - c * .1, oy - c * .1, w * c + c * .2, niv.h * c + c * .2));
     final ind = indice;
     for (var i = 0; i < w * niv.h; i++) {
       final q = g.p[i];
       if (q == null) continue;
       final o = versEcran(positionDe(q, i));
       var sx = 1.0, sy = 1.0, angle = 0.0;
-      // il respire
-      final ph = q.id * 1.7;
-      sy += .03 * sin(t * 2.6 + ph);
-      sx -= .015 * sin(t * 2.6 + ph);
+      if (!q.estObstacle) {
+        // il respire
+        final ph = q.id * 1.7;
+        sy += .03 * sin(t * 2.6 + ph);
+        sx -= .015 * sin(t * 2.6 + ph);
+      }
       // il s'ecrase un peu en arrivant
       final at = atterris[q.id];
       if (at != null && t >= at && t < at + .16) {
         final kk = sin((t - at) / .16 * pi);
         sy -= .16 * kk;
         sx += .12 * kk;
+      }
+      // un obstacle touche tremble
+      final ab = abimes[q.id];
+      if (ab != null && t - ab < .35) {
+        angle = sin((t - ab) * 40) * .12 * (1 - (t - ab) / .35);
       }
       // il apparait en grossissant
       final ap = apparus[q.id];
@@ -803,7 +1029,7 @@ class _AventureState extends State<Aventure>
   void dessinerPiece(Canvas cv, Piece q, Offset o, double gros, double sx,
       double sy, double angle,
       {double alpha = 1}) {
-    final taille = c * .94 * gros;
+    final taille = c * (q.estObstacle ? .96 : .92) * gros;
     // les speciaux brillent
     if (q.special == loup) {
       // un arc-en-ciel qui tourne autour du Loup Blanc
@@ -827,33 +1053,53 @@ class _AventureState extends State<Aventure>
           Paint()
             ..shader = ui.Gradient.radial(o, taille * .55,
                 const [Color(0xCCFFE066), Color(0x00FFB300)]));
-    } else if (q.special != aucun) {
+    } else if (q.estSpecial) {
       cv.drawCircle(
           o,
           taille * .5,
           Paint()
-            ..shader = ui.Gradient.radial(
-                o, taille * .55, [couleurDe(q).withOpacity(.75), couleurDe(q).withOpacity(0)]));
+            ..shader = ui.Gradient.radial(o, taille * .55, [
+              couleurDe(q).withOpacity(.75),
+              couleurDe(q).withOpacity(0)
+            ]));
     }
     cv.save();
     cv.translate(o.dx, o.dy);
     cv.rotate(angle);
     cv.scale(sx, sy);
-    poserImage(cv, imageAnimal(q),
-        Rect.fromCenter(center: Offset.zero, width: taille, height: taille),
-        alpha: alpha);
+    final r = Rect.fromCenter(center: Offset.zero, width: taille, height: taille);
+    poserImage(cv, imageAnimal(q), r, alpha: alpha);
+    if (q.estObstacle && q.type == caisse && q.vie == 1) {
+      // la caisse est fendue
+      final f = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = taille * .04
+        ..strokeCap = StrokeCap.round
+        ..color = Color.fromRGBO(60, 25, 5, .8 * alpha);
+      cv.drawPath(
+          Path()
+            ..moveTo(-taille * .3, -taille * .35)
+            ..lineTo(-taille * .05, -taille * .05)
+            ..lineTo(-taille * .15, taille * .12)
+            ..lineTo(taille * .2, taille * .38),
+          f);
+    }
+    if (q.chaine) {
+      poserImage(cv, 'o_chaines', r.inflate(taille * .04), alpha: alpha);
+    }
     if (q.special == rayeH || q.special == rayeV) {
       // des bandes de lumiere qui defilent
       cv.save();
       if (q.special == rayeV) cv.rotate(pi / 2);
       cv.clipRRect(RRect.fromRectAndRadius(
-          Rect.fromCenter(center: Offset.zero, width: taille * .9, height: taille * .9),
+          Rect.fromCenter(
+              center: Offset.zero, width: taille * .9, height: taille * .9),
           Radius.circular(taille * .3)));
       final dec = (t * .6 % 1) * taille * .3;
       for (var k = -3; k <= 3; k++) {
         cv.drawRect(
-            Rect.fromLTWH(-taille, k * taille * .3 + dec - taille * .05, taille * 2,
-                taille * .1),
+            Rect.fromLTWH(-taille, k * taille * .3 + dec - taille * .05,
+                taille * 2, taille * .1),
             Paint()..color = Color.fromRGBO(255, 255, 255, .45 * alpha));
       }
       cv.restore();
@@ -897,11 +1143,28 @@ class _AventureState extends State<Aventure>
     }
     for (final e in etincelles) {
       final a = (e.vie / e.duree).clamp(0.0, 1.0);
-      if (e.etoile) {
-        poserImage(cv, 'i_etoile', Rect.fromCircle(center: e.p, radius: e.taille * 1.6),
-            alpha: a);
-      } else {
-        cv.drawCircle(e.p, e.taille * (.5 + a * .5), Paint()..color = e.c.withOpacity(a));
+      switch (e.forme) {
+        case 1:
+          poserImage(cv, 'u_etoile',
+              Rect.fromCircle(center: e.p, radius: e.taille * 1.5),
+              alpha: a);
+        case 2:
+          // un petit eclat qui tourne (bois, feuille, glace, maillon)
+          cv.save();
+          cv.translate(e.p.dx, e.p.dy);
+          cv.rotate(e.angle);
+          cv.drawRRect(
+              RRect.fromRectAndRadius(
+                  Rect.fromCenter(
+                      center: Offset.zero,
+                      width: e.taille * 1.8,
+                      height: e.taille * .9),
+                  Radius.circular(e.taille * .3)),
+              Paint()..color = e.c.withOpacity(a));
+          cv.restore();
+        default:
+          cv.drawCircle(e.p, e.taille * (.5 + a * .5),
+              Paint()..color = e.c.withOpacity(a));
       }
     }
     // les bebes liberes s'envolent vers l'objectif
@@ -917,250 +1180,337 @@ class _AventureState extends State<Aventure>
     for (final b in bulles) {
       final k = (t - b.debut) / 1.1;
       final gros = Curves.elasticOut.transform((k * 2.5).clamp(0.0, 1.0));
-      ecrire(cv, b.texte, b.p - Offset(0, k * 40), b.taille * max(.2, gros), b.c,
+      ecrire(cv, b.texte, b.p - Offset(0, k * 40), b.taille * max(.2, gros),
+          b.c,
           alpha: (1 - k) * 2);
     }
   }
 
-  // ---------- l'interface ----------
-  Widget puce(Widget icone, String texte, {bool fait = false}) => Container(
-        padding: const EdgeInsets.fromLTRB(6, 3, 10, 3),
-        decoration: BoxDecoration(
-          color: const Color(0x55FFFFFF),
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: const Color(0x99FFFFFF)),
-        ),
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
-          SizedBox(width: 30, height: 30, child: icone),
-          const SizedBox(width: 4),
+  // le Loup Blanc glisse depuis le bord, dit sa phrase, puis repart
+  void dessinerMascotte(Canvas cv) {
+    final r = reaction;
+    if (r == null) return;
+    final (image, texte, debut) = r;
+    final k = t - debut;
+    if (k > 2.2) return;
+    final entree = Curves.easeOutBack.transform((k / .35).clamp(0.0, 1.0));
+    final sortie = Curves.easeIn.transform(((k - 1.85) / .35).clamp(0.0, 1.0));
+    final hauteur = min(150.0, ecran.height * .17);
+    final im = art[image]!;
+    final larg = hauteur * im.width / im.height;
+    final x = -larg + (larg + 6) * (entree - sortie);
+    final y = ecran.height - 112 - hauteur;
+    final rebond = sin(k * 6) * 3;
+    poserImage(cv, image, Rect.fromLTWH(x, y + rebond, larg, hauteur));
+    // la bulle de parole
+    final alpha = (entree - sortie).clamp(0.0, 1.0);
+    if (alpha <= 0) return;
+    final tp = TextPainter(
+        text: TextSpan(
+            text: texte,
+            style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w900,
+                color: const Color(0xFF6B3410).withOpacity(alpha))),
+        textDirection: TextDirection.ltr)
+      ..layout(maxWidth: 170);
+    final bx = x + larg * .82, by = y + hauteur * .08;
+    final bulle = RRect.fromRectAndRadius(
+        Rect.fromLTWH(bx, by, tp.width + 22, tp.height + 14),
+        const Radius.circular(14));
+    cv.drawRRect(bulle.shift(const Offset(0, 3)),
+        Paint()..color = Color.fromRGBO(0, 0, 0, .25 * alpha));
+    cv.drawRRect(bulle, Paint()..color = Color.fromRGBO(255, 248, 230, alpha));
+    cv.drawRRect(
+        bulle,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2.5
+          ..color = Color.fromRGBO(200, 120, 40, alpha));
+    tp.paint(cv, Offset(bx + 11, by + 7));
+  }
+
+  // ---------- l'interface en bois ----------
+  Widget puce(String image, String texte, {bool fait = false}) => Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Image.asset('$dossier$image.webp', width: 26, height: 26),
+          const SizedBox(width: 2),
           fait
-              ? const Icon(Icons.check_circle, color: Color(0xFF4CE07A), size: 22)
-              : Text(texte, style: texteBouton.copyWith(fontSize: 17)),
-        ]),
+              ? const Icon(Icons.check_circle,
+                  color: Color(0xFF34C759), size: 20)
+              : Text(texte, style: styleBrun(16)),
+        ],
       );
 
-  List<Widget> puces() {
-    if (niv.objectif == Objectif.score) {
-        return [
-          puce(Image.asset('${dossier}i_etoile.webp'), '${niv.quantite}',
-              fait: g.score >= niv.quantite)
-        ];
-    }
-    if (niv.objectif == Objectif.collecte) {
-        return [
-          for (final k in niv.cibles)
-            puce(Image.asset('${dossier}b_${nomsAnimaux[k]}.webp'),
-                '${max(0, niv.quantite - g.collecte[k])}',
-                fait: g.collecte[k] >= niv.quantite)
-        ];
-    }
-    final reste = g.glace.fold<int>(0, (a, b) => a + b);
-        return [
-          puce(
-              Container(
-                margin: const EdgeInsets.all(3),
-                decoration: BoxDecoration(
-                    gradient: const LinearGradient(
-                        colors: [Color(0xFFE4F8FF), Color(0xFF6CC3F5)]),
-                    borderRadius: BorderRadius.circular(6),
-                    border: Border.all(color: Colors.white, width: 1.5)),
-              ),
-              '$reste',
-              fait: reste == 0)
-        ];
-  }
+  List<Widget> puces() => switch (niv.objectif) {
+        Objectif.score => [
+            puce('u_etoile', '${niv.quantite}', fait: g.score >= niv.quantite)
+          ],
+        Objectif.collecte => [
+            for (final k in niv.cibles)
+              puce('b_${nomsAnimaux[k]}',
+                  '${max(0, niv.quantite - g.collecte[k])}',
+                  fait: g.collecte[k] >= niv.quantite)
+          ],
+        Objectif.glace => [
+            puce('o_glace', '${g.glace.fold<int>(0, (a, b) => a + b)}',
+                fait: g.glace.every((x) => x == 0))
+          ],
+        Objectif.obstacles => [
+            puce('o_caisse', '${g.obstaclesRestants}',
+                fait: g.obstaclesRestants == 0)
+          ],
+      };
 
   Widget barreScore() {
     final maxi = niv.etoiles[2] * 1.1;
     final part = (g.score / maxi).clamp(0.0, 1.0);
     return LayoutBuilder(builder: (context, k) {
       final l = k.maxWidth;
+      // la fente sombre de la barre en bois
+      final x0 = l * .08, x1 = l * .92;
       return SizedBox(
-        height: 22,
+        height: 64,
         child: Stack(clipBehavior: Clip.none, children: [
-          Positioned.fill(
-              top: 6,
-              bottom: 6,
-              child: DecoratedBox(
-                  decoration: BoxDecoration(
-                      color: const Color(0x66001040),
-                      borderRadius: BorderRadius.circular(6)))),
           Positioned(
             left: 0,
-            top: 6,
-            bottom: 6,
+            right: 0,
+            top: 24,
+            height: 34,
+            child: Image.asset('${dossier}u_barre.webp', fit: BoxFit.fill),
+          ),
+          Positioned(
+            left: x0,
+            top: 33,
+            height: 15,
             child: AnimatedContainer(
               duration: const Duration(milliseconds: 300),
-              width: l * part,
+              width: (x1 - x0) * part,
               decoration: BoxDecoration(
                   gradient: const LinearGradient(
                       colors: [Color(0xFF9BE85A), Color(0xFFFFE14A)]),
-                  borderRadius: BorderRadius.circular(6)),
+                  borderRadius: BorderRadius.circular(8)),
             ),
           ),
           for (var e = 0; e < 3; e++)
             if (niv.etoiles[e] > 0)
               Positioned(
-                left: l * niv.etoiles[e] / maxi - 11,
-                top: 0,
+                left: x0 + (x1 - x0) * niv.etoiles[e] / maxi - 13,
+                top: 27,
                 child: Opacity(
-                  opacity: g.score >= niv.etoiles[e] ? 1 : .35,
-                  child: Image.asset('${dossier}i_etoile.webp', width: 22),
+                  opacity: g.score >= niv.etoiles[e] ? 1 : .45,
+                  child: Image.asset('${dossier}u_etoile.webp', width: 26),
                 ),
               ),
+          Positioned(
+            right: 4,
+            top: 0,
+            child: texteContour('${g.score}', 17),
+          ),
         ]),
       );
     });
   }
 
   Widget entete() => Padding(
-        padding: const EdgeInsets.fromLTRB(8, 4, 8, 0),
+        padding: const EdgeInsets.fromLTRB(4, 2, 6, 0),
         child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           GestureDetector(
             onTap: () => Navigator.pop(context),
-            child: Image.asset('${dossier}ic_retour.webp', width: 40, height: 40),
+            child: Image.asset('${dossier}ic_retour.webp', width: 38, height: 38),
           ),
-          const SizedBox(width: 6),
-          // les coups qui restent
-          Container(
-            width: 64,
-            padding: const EdgeInsets.symmetric(vertical: 4),
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: coups <= 5
-                      ? const [Color(0xFFFF7A6B), Color(0xFFB3261E)]
-                      : const [Color(0xFF6CC6FF), Color(0xFF1668C9)]),
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: const Color(0xCCFFFFFF), width: 1.5),
-            ),
-            child: Column(children: [
-              Text('$coups', style: texteBouton.copyWith(fontSize: 24, height: 1)),
-              Text('coups', style: texteBouton.copyWith(fontSize: 10, height: 1.1)),
+          // les coups qui restent, sur une planche
+          SizedBox(
+            width: 84,
+            height: 66,
+            child: Stack(alignment: Alignment.center, children: [
+              Positioned.fill(
+                  child: Image.asset('${dossier}u_bois.webp', fit: BoxFit.fill)),
+              Column(mainAxisSize: MainAxisSize.min, children: [
+                texteContour('$coups', 26,
+                    couleur: coups <= 5 ? const Color(0xFFFF6B5B) : Colors.white),
+                Transform.translate(
+                    offset: const Offset(0, -4),
+                    child: texteContour('coups', 12)),
+              ]),
             ]),
           ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Container(
-              padding: const EdgeInsets.fromLTRB(10, 6, 10, 4),
-              decoration: BoxDecoration(
-                color: const Color(0x66102060),
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: const Color(0x88FFFFFF)),
-              ),
-              child: Column(mainAxisSize: MainAxisSize.min, children: [
-                Row(children: [
-                  Text('Niv. $niveauActuel',
-                      style: texteBouton.copyWith(fontSize: 13)),
-                  const Spacer(),
-                  Text('${g.score}', style: texteBouton.copyWith(fontSize: 15)),
+          const SizedBox(width: 2),
+          // le niveau et l'objectif, sur un parchemin
+          SizedBox(
+            width: 122,
+            height: 78,
+            child: Stack(alignment: Alignment.center, children: [
+              Positioned.fill(
+                  child: Image.asset('${dossier}u_parchemin.webp',
+                      fit: BoxFit.fill)),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(10, 10, 10, 6),
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  Text('Niv. $niveauActuel', style: styleBrun(13)),
+                  FittedBox(
+                    child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          for (final p in puces()) ...[
+                            p,
+                            const SizedBox(width: 4)
+                          ]
+                        ]),
+                  ),
                 ]),
-                const SizedBox(height: 4),
-                Wrap(spacing: 6, runSpacing: 4, children: puces()),
-                const SizedBox(height: 2),
-                barreScore(),
-              ]),
-            ),
+              ),
+            ]),
           ),
+          const SizedBox(width: 2),
+          Expanded(child: barreScore()),
         ]),
       );
 
   Widget boutonBonus(Bonus b) {
     final actif = bonusActif == b;
-    final possible = pattes >= prixBonus[b.index] && !fini;
     return GestureDetector(
-      onTap: !possible
-          ? null
-          : () {
-              HapticFeedback.selectionClick();
-              if (b == Bonus.tornade) {
-                utiliserBonus(b, g.p.indexWhere((q) => q != null));
-                return;
-              }
-              setState(() => bonusActif = actif ? null : b);
-            },
-      child: Opacity(
-        opacity: possible ? 1 : .45,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 200),
-          width: 62,
-          padding: const EdgeInsets.symmetric(vertical: 4),
-          decoration: BoxDecoration(
-            color: actif ? const Color(0xCCFFD54A) : const Color(0x55102060),
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(
-                color: actif ? Colors.white : const Color(0x88FFFFFF), width: actif ? 2.5 : 1.2),
-          ),
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Text(iconesBonus[b.index], style: const TextStyle(fontSize: 24)),
-            Text('${prixBonus[b.index]} 🐾',
-                style: texteBouton.copyWith(fontSize: 11)),
+      onTap: () => choisirBonus(b),
+      child: AnimatedScale(
+        scale: actif ? 1.18 : 1,
+        duration: const Duration(milliseconds: 200),
+        curve: Curves.easeOutBack,
+        child: SizedBox(
+          width: 60,
+          height: 60,
+          child: Stack(clipBehavior: Clip.none, children: [
+            if (actif)
+              Positioned.fill(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(shape: BoxShape.circle, boxShadow: [
+                    BoxShadow(
+                        color: const Color(0xFFFFE14A).withOpacity(.9),
+                        blurRadius: 16,
+                        spreadRadius: 2)
+                  ]),
+                ),
+              ),
+            Positioned.fill(
+                child: Image.asset('$dossier${imagesBonus[b.index]}.webp')),
+            // le prix, dans une pastille violette
+            Positioned(
+              right: -4,
+              bottom: -4,
+              child: Container(
+                width: 26,
+                height: 26,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: const Color(0xFF8E3FD8),
+                  border: Border.all(color: Colors.white, width: 2),
+                ),
+                child: Text('${prixBonus[b.index]}',
+                    style: const TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w900,
+                        fontSize: 13)),
+              ),
+            ),
           ]),
         ),
       ),
     );
   }
 
-  Widget bas() {
-    final jauge = (g.combinaisons % combinaisonsParPatte) / combinaisonsParPatte;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(10, 0, 10, 8),
-      child: Column(mainAxisSize: MainAxisSize.min, children: [
-        if (bonusActif != null)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 6),
-            child: Text('${nomsBonus[bonusActif!.index]} : touche un animal',
-                style: texteBouton.copyWith(fontSize: 14)),
-          ),
-        Row(children: [
-          // la jauge des combinaisons : pleine = une patte d'or
-          Container(
-            padding: const EdgeInsets.fromLTRB(8, 6, 10, 6),
-            decoration: BoxDecoration(
-              color: const Color(0x55102060),
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: const Color(0x88FFFFFF)),
+  // la patte d'or : sa jauge de combinaisons et le nombre de pattes
+  Widget boutonPattes() {
+    final jauge =
+        (g.combinaisons % combinaisonsParPatte) / combinaisonsParPatte;
+    return GestureDetector(
+      onTap: montrerPattes,
+      child: SizedBox(
+        width: 62,
+        height: 62,
+        child: Stack(clipBehavior: Clip.none, children: [
+          Positioned.fill(
+            child: CircularProgressIndicator(
+              value: jauge,
+              strokeWidth: 5,
+              backgroundColor: const Color(0x55FFFFFF),
+              valueColor: const AlwaysStoppedAnimation(Color(0xFFFFD54A)),
             ),
-            child: Row(mainAxisSize: MainAxisSize.min, children: [
-              Stack(alignment: Alignment.center, children: [
-                SizedBox(
-                  width: 38,
-                  height: 38,
-                  child: CircularProgressIndicator(
-                    value: jauge,
-                    strokeWidth: 5,
-                    backgroundColor: const Color(0x44FFFFFF),
-                    valueColor: const AlwaysStoppedAnimation(Color(0xFFFFD54A)),
-                  ),
-                ),
-                const Text('🐾', style: TextStyle(fontSize: 18)),
-              ]),
-              const SizedBox(width: 6),
-              Text('$pattes', style: texteBouton.copyWith(fontSize: 20)),
-            ]),
           ),
-          const Spacer(),
-          for (final b in Bonus.values) ...[
-            boutonBonus(b),
-            const SizedBox(width: 6),
-          ],
+          Positioned.fill(
+              child: Padding(
+            padding: const EdgeInsets.all(3),
+            child: Image.asset('${dossier}u_pattes.webp'),
+          )),
+          Positioned(
+            right: -6,
+            bottom: -6,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(
+                color: const Color(0xFF2FA84F),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: Colors.white, width: 2),
+              ),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                Image.asset('${dossier}u_piece.webp', width: 14),
+                const SizedBox(width: 2),
+                Text('$pattes',
+                    style: const TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w900,
+                        fontSize: 13)),
+              ]),
+            ),
+          ),
         ]),
-      ]),
+      ),
     );
   }
+
+  Widget bas() => Column(mainAxisSize: MainAxisSize.min, children: [
+        if (bonusActif != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: texteContour(aideBonus[bonusActif!.index], 14),
+          ),
+        SizedBox(
+          height: 96,
+          child: Stack(children: [
+            // l'etagere en bois
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              height: 70,
+              child: Image.asset('${dossier}u_etagere.webp', fit: BoxFit.fill),
+            ),
+            Positioned(
+              left: 10,
+              right: 10,
+              bottom: 26,
+              child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                  children: [
+                    for (final b in Bonus.values) boutonBonus(b),
+                    boutonPattes(),
+                  ]),
+            ),
+          ]),
+        ),
+      ]);
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFF1D3A7A),
+      backgroundColor: const Color(0xFF7FC84A),
       body: !pret
           ? const Center(child: CircularProgressIndicator())
           : LayoutBuilder(builder: (context, k) {
               ecran = Size(k.maxWidth, k.maxHeight);
               final pad = MediaQuery.of(context).padding;
-              final haut = pad.top + 128, basH = pad.bottom + 104;
-              c = min((ecran.width - 20) / niv.w,
+              final haut = pad.top + 84, basH = pad.bottom + 104;
+              c = min((ecran.width - 22) / niv.w,
                   (ecran.height - haut - basH) / niv.h);
               ox = (ecran.width - c * niv.w) / 2;
               oy = haut + (ecran.height - haut - basH - c * niv.h) / 2;
@@ -1175,8 +1525,7 @@ class _AventureState extends State<Aventure>
                     },
                     onPanUpdate: (d) => glisserDoigt(d.localPosition),
                     onPanEnd: (_) => depart = null,
-                    child: CustomPaint(
-                        size: ecran, painter: _Peintre(this)),
+                    child: CustomPaint(size: ecran, painter: _Peintre(this)),
                   ),
                 ),
                 SafeArea(

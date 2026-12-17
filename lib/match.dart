@@ -17,11 +17,22 @@ const couleursAnimaux = [
 
 // les animaux speciaux
 const aucun = 0, rayeH = 1, rayeV = 2, bombe = 3, loup = 4;
+// les obstacles : un buisson (1 coup) ou une caisse (2 coups). Ils tombent
+// comme les animaux, et cassent quand un alignement se fait a cote.
+const obstacle = 5;
+const buisson = 0, caisse = 1;
 
 class Piece {
   final int id;
   int type, special;
+  bool chaine = false; // enchaine : on ne peut pas le deplacer
+  int vie = 0; // pour les obstacles
   Piece(this.id, this.type, this.special);
+  Piece copie() => Piece(id, type, special)
+    ..chaine = chaine
+    ..vie = vie;
+  bool get estSpecial => special >= rayeH && special <= loup;
+  bool get estObstacle => special == obstacle;
 }
 
 // ce qui se passe pendant un effacement (pour l'animation)
@@ -30,6 +41,8 @@ class Effacement {
   final crees = <(int, Piece)>[]; // case, animal special qui apparait
   final glaceCassee = <int>[];
   final liberes = <int>[]; // bebes liberes de la glace
+  final abimes = <int>[]; // obstacles touches mais pas encore casses
+  final casses = <(int, Piece)>[]; // obstacles et chaines casses
   final effets = <(int, int, List<int>)>[]; // case, special, cases visees
   int points = 0, chaine = 1;
 }
@@ -46,28 +59,66 @@ class Grille {
   final List<int> couleurs;
   final Random r;
   late final List<Piece?> p;
-  int score = 0, libres = 0, combinaisons = 0, prochain = 0;
+  int score = 0, libres = 0, combinaisons = 0, prochain = 0, cassees = 0;
   final collecte = List<int>.filled(9, 0);
 
-  Grille(this.w, this.h, this.forme, List<int> glace0, this.couleurs, int graine)
+  // obst : 0 rien, 1 buisson, 2 caisse, 3 animal enchaine
+  Grille(this.w, this.h, this.forme, List<int> glace0, this.couleurs, int graine,
+      [List<int>? obst])
       : glace = List<int>.of(glace0),
         r = Random(graine) {
     p = List<Piece?>.filled(w * h, null);
     for (var c = 0; c < w * h; c++) {
-      if (!forme[c]) continue;
+      if (!forme[c] || obst == null) continue;
+      if (obst[c] == 1 || obst[c] == 2) {
+        p[c] = Piece(prochain++, obst[c] - 1, obstacle)..vie = obst[c];
+      }
+    }
+    for (var c = 0; c < w * h; c++) {
+      if (!forme[c] || p[c] != null) continue;
       do {
         p[c] = nouvelle();
       } while (aligneA(c));
     }
+    if (obst != null) {
+      for (var c = 0; c < w * h; c++) {
+        if (obst[c] == 3 && p[c] != null && !p[c]!.estObstacle) {
+          p[c]!.chaine = true;
+        }
+      }
+    }
     if (trouverCoup() == null) melanger();
   }
+
+  // une copie complete, pour le bonus "annuler"
+  Grille._copie(Grille o)
+      : w = o.w,
+        h = o.h,
+        forme = o.forme,
+        glace = List<int>.of(o.glace),
+        couleurs = o.couleurs,
+        r = o.r {
+    p = [for (final q in o.p) q?.copie()];
+    score = o.score;
+    libres = o.libres;
+    combinaisons = o.combinaisons;
+    prochain = o.prochain;
+    cassees = o.cassees;
+    for (var i = 0; i < 9; i++) {
+      collecte[i] = o.collecte[i];
+    }
+  }
+  Grille copie() => Grille._copie(this);
+
+  int get obstaclesRestants =>
+      p.where((q) => q != null && (q.estObstacle || q.chaine)).length;
 
   Piece nouvelle([int special = aucun]) =>
       Piece(prochain++, couleurs[r.nextInt(couleurs.length)], special);
 
   int? typ(int c) {
     final q = p[c];
-    return q == null || q.special == loup ? null : q.type;
+    return q == null || q.special == loup || q.estObstacle ? null : q.type;
   }
 
   bool aligneA(int c) {
@@ -108,12 +159,14 @@ class Grille {
     if (pa == null || pb == null) return false;
     return pa.special == loup ||
         pb.special == loup ||
-        (pa.special != aucun && pb.special != aucun);
+        (pa.estSpecial && pb.estSpecial);
   }
 
   bool valide(int a, int b) {
     if (!forme[a] || !forme[b] || !voisines(a, b)) return false;
-    if (p[a] == null || p[b] == null) return false;
+    final pa = p[a], pb = p[b];
+    if (pa == null || pb == null) return false;
+    if (pa.estObstacle || pb.estObstacle || pa.chaine || pb.chaine) return false;
     if (estCombo(a, b)) return true;
     echanger(a, b);
     final ok = aligneA(a) || aligneA(b);
@@ -135,7 +188,7 @@ class Grille {
   void melanger() {
     final cs = [
       for (var c = 0; c < w * h; c++)
-        if (forme[c] && p[c] != null && p[c]!.special == aucun) c
+        if (forme[c] && p[c] != null && p[c]!.special == aucun && !p[c]!.chaine) c
     ];
     for (var essai = 0; essai < 60; essai++) {
       final ts = [for (final c in cs) p[c]!.type]..shuffle(r);
@@ -222,14 +275,18 @@ class Grille {
         if (t == null) {
           final ts = [
             for (final e in p)
-              if (e != null && e.special != loup) e.type
+              if (e != null && e.special != loup && !e.estObstacle) e.type
           ];
           if (ts.isEmpty) return [];
           t = ts[r.nextInt(ts.length)];
         }
         return [
           for (var d = 0; d < w * h; d++)
-            if (p[d] != null && p[d]!.special != loup && p[d]!.type == t) d
+            if (p[d] != null &&
+                p[d]!.special != loup &&
+                !p[d]!.estObstacle &&
+                p[d]!.type == t)
+              d
         ];
     }
     return [];
@@ -242,17 +299,32 @@ class Grille {
     res.chaine = chaine;
     final file = List<int>.of(depart);
     final vus = <int>{};
+    final touches = <int>{};
     var n = 0;
     while (file.isNotEmpty) {
       final c = file.removeLast();
       if (c < 0 || c >= w * h || !forme[c] || !vus.add(c)) continue;
       final q = p[c];
+      if (q != null && q.estObstacle) {
+        // un obstacle n'est jamais efface d'un coup : il est touche
+        touches.add(c);
+        continue;
+      }
       if (q != null) {
         n++;
+        if (q.chaine) {
+          cassees++;
+          res.casses.add((c, q));
+        }
         if (q.special != loup) collecte[q.type]++;
         p[c] = null;
         res.partis.add((c, q));
-        if (q.special != aucun) {
+        final x = c % w, y = c ~/ w;
+        if (x > 0) touches.add(c - 1);
+        if (x + 1 < w) touches.add(c + 1);
+        if (y > 0) touches.add(c - w);
+        if (y + 1 < h) touches.add(c + w);
+        if (q.estSpecial) {
           final cibles = effet(c, q);
           res.effets.add((c, q.special, cibles));
           file.addAll(cibles);
@@ -266,6 +338,20 @@ class Grille {
           libres++;
           res.liberes.add(c);
         }
+      }
+    }
+    // les obstacles touches s'abiment, une fois par etape
+    for (final d in touches) {
+      final q = p[d];
+      if (q == null || !q.estObstacle) continue;
+      q.vie--;
+      if (q.vie <= 0) {
+        p[d] = null;
+        cassees++;
+        res.points += 100;
+        res.casses.add((d, q));
+      } else {
+        res.abimes.add(d);
       }
     }
     res.points += n * 20 * chaine;
@@ -418,17 +504,17 @@ class Grille {
 }
 
 // ---------- les niveaux ----------
-enum Objectif { score, collecte, glace }
+enum Objectif { score, collecte, glace, obstacles }
 
 class NiveauA {
   final int numero, sorte, coups, w, h, quantite;
-  final List<int> couleurs, cibles, glace, etoiles;
+  final List<int> couleurs, cibles, glace, etoiles, obst;
   final List<bool> forme;
   final Objectif objectif;
   final int bonusCoup; // points par coup restant a la fin
   const NiveauA(this.numero, this.sorte, this.coups, this.w, this.h,
       this.couleurs, this.forme, this.glace, this.objectif, this.cibles,
-      this.quantite, this.etoiles, this.bonusCoup);
+      this.quantite, this.etoiles, this.bonusCoup, this.obst);
 }
 
 // 0 tres facile, 1 facile, 2 normal, 3 difficile, 4 tres difficile
@@ -479,7 +565,7 @@ NiveauA fabriquerA(int n) {
   final r = Random(n * 7919 + 31);
   final sorte = sorteA(n);
   // nombre de couleurs : 5 = cascades faciles, 7 = tres dur
-  final nc = n <= 6
+  var nc = n <= 6
       ? 5
       : sorte <= 1
           ? (n <= 15 ? 5 : 6)
@@ -496,6 +582,20 @@ NiveauA fabriquerA(int n) {
   final forme = formeDe(n <= 5 ? 0 : r.nextInt(8), w, h);
   final cases = forme.where((b) => b).length;
   final part = cases / 90;
+  final objectif = n == 1
+      ? Objectif.score
+      : n == 2
+          ? Objectif.collecte
+          : n == 3
+              ? Objectif.glace
+              : n == 4
+                  ? Objectif.obstacles
+                  : Objectif.values[(n + r.nextInt(2)) % 4];
+  // avec 7 couleurs, les obstacles bloqueraient trop le plateau
+  if (objectif == Objectif.obstacles && nc > 6) {
+    couleurs.removeLast();
+    nc = 6;
+  }
   // vitesse d'un joueur moyen (mesuree en simulation) : points et animaux
   // d'une couleur ramasses par coup
   final ppc = const {5: 2569, 6: 1277, 7: 771}[nc]! * part;
@@ -503,14 +603,8 @@ NiveauA fabriquerA(int n) {
   // la part de cette vitesse qu'il faut atteindre
   const exigence = [.5, .6, .7, .78, .85];
   final k = exigence[sorte];
-  final objectif = n == 1
-      ? Objectif.score
-      : n == 2
-          ? Objectif.collecte
-          : n == 3
-              ? Objectif.glace
-              : Objectif.values[(n + r.nextInt(2)) % 3];
   final glace = List<int>.filled(w * h, 0);
+  final obst = List<int>.filled(w * h, 0);
   var coups = 20, quantite = 0;
   var cibles = <int>[];
   var etoiles = <int>[0, 0, 0];
@@ -558,8 +652,29 @@ NiveauA fabriquerA(int n) {
       quantite = couches;
       final base = ppc * coups;
       etoiles = [0, (base * .6).round(), (base * .85).round()];
+    case Objectif.obstacles:
+      // buissons, caisses et animaux enchaines, plutot en haut du plateau
+      const nombre = [6, 9, 12, 15, 18];
+      final voulu = nombre[sorte] + r.nextInt(3);
+      final places = [
+        for (var c = 0; c < w * h; c++)
+          if (forme[c] && c ~/ w < h - 3) c
+      ]..shuffle(r);
+      for (final c in places.take(voulu)) {
+        obst[c] = sorte >= 2
+            ? const [1, 1, 2, 3][r.nextInt(4)]
+            : const [1, 3][r.nextInt(2)];
+      }
+      final total = obst.where((x) => x > 0).length;
+      // coups necessaires pour un joueur moyen (mesures en simulation)
+      final besoin = nc <= 5 ? 1 + .4 * total : 1 + .85 * total;
+      const exigenceObst = [.5, .6, .75, .88, 1.05];
+      coups = (besoin / exigenceObst[sorte]).ceil().clamp(10, 40);
+      quantite = total;
+      final base = ppc * coups;
+      etoiles = [0, (base * .6).round(), (base * .85).round()];
   }
   final bonusCoup = max(100, (ppc * .5 / 10).round() * 10);
   return NiveauA(n, sorte, coups, w, h, couleurs, forme, glace, objectif,
-      cibles, quantite, etoiles, bonusCoup);
+      cibles, quantite, etoiles, bonusCoup, obst);
 }
