@@ -11,7 +11,7 @@ import 'match.dart';
 final imagesAventure = [
   'b_loup',
   for (final n in nomsAnimaux) 'b_$n',
-  'f_nuit', 'f_aurore', 'o_glace', 'o_bulle', 'o_chaines', 'o_cage',
+  'f_ferme', 'f_verger', 'f_soir', 'o_glace', 'o_bulle', 'o_chaines', 'o_cage',
   'o_buisson', 'o_rochers', 'o_caisse', 'o_rocher', 's_avion',
   's_montgolfiere', 's_parachute', 'u_coeur', 'u_etoile', 'u_piece',
   'm_joie', 'm_pense', 'm_triste', 'm_surpris',
@@ -965,7 +965,7 @@ class _AventureState extends State<Aventure>
   }
 
   // un fond simple et sombre : les animaux ressortent
-  String get fond => (niveauActuel - 1) ~/ 10 % 2 == 0 ? 'f_nuit' : 'f_aurore';
+  String get fond => const ['f_ferme', 'f_verger', 'f_soir'][(niveauActuel - 1) ~/ 15 % 3];
 
   void peindre(Canvas cv, Size taille) {
     if (!pret) return;
