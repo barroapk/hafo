@@ -1,5 +1,4 @@
 import 'dart:math';
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
@@ -7,23 +6,21 @@ import 'package:flutter/services.dart';
 import 'art.dart';
 import 'jeu.dart';
 
-// les animaux vus de dessus, la tete en haut (dans l'ordre des especes)
-const vues = ['v_mouton', 'v_poussin', 'v_cochon', 'v_lapin', 'v_loup'];
+// les animaux en 3D : une planche par espece (dans l'ordre des especes),
+// 4 directions (lignes) x 8 images (repos, clin d'oeil, 6 pas de marche)
+const planches = ['a3_mouton', 'a3_poussin', 'a3_cochon', 'a3_lapin', 'a3_loup'];
+const portraits = ['p3_mouton', 'p3_poussin', 'p3_cochon', 'p3_lapin', 'p3_loup'];
+// la taille de chaque espece (1 = une case)
+const tailles = [.98, .86, 1.0, .78, .74];
+// la trace au sol (longueur, largeur), pour l'ombre
+const traces = [(1.95, 1.25), (1.1, 1.1), (1.9, 1.0), (1.5, 1.0), (2.0, .9)];
 
 const imagesJeu = [
-  'v_mouton', 'v_poussin', 'v_cochon', 'v_lapin', 'v_loup', 'v_loup2',
-  'v_loup4', 'i2_bombe', 'd_foin',
-  'd_poussiere',
-  'feuille', 'i_etoile', 'h_loup1', 'h_loup2', 'h_loup3', 'h_loup4', 'ile1',
-  'ile2',
+  ...planches,
+  'o_ombre', 't_herbe', 't_sable', 'd3_grange', 'd3_arbre', 'd3_sapin',
+  'd3_buisson', 'd3_rocher', 'd3_fleur_b', 'd3_fleur_r', 'd3_fleur_j',
+  'd3_herbe', 'i2_bombe', 'd_foin', 'd_poussiere', 'feuille', 'i_etoile',
 ];
-
-// le loup vu de dessus suit aussi son evolution
-String vueHeros(int n) => n < 60
-    ? 'v_loup'
-    : n < 500
-        ? 'v_loup2'
-        : 'v_loup4';
 
 // l'image du heros suit son evolution
 String imageHeros(int n) => n < 60
@@ -34,61 +31,51 @@ String imageHeros(int n) => n < 60
             ? 'h_loup3'
             : 'h_loup4';
 
-// vue de dessus, bien droite
-const penche = 0.0;
-
-// une ile : son image, la piste ou courent les animaux, la porte de la maison
-// et la zone du plateau (en pixels de l'image 941 x 1672)
-class Ile {
-  final String image;
-  final Rect piste, zone;
-  final double rayon;
-  final Offset porte;
-  const Ile(this.image, this.piste, this.rayon, this.porte, this.zone);
-}
-
-const iles = [
-  Ile('ile1', Rect.fromLTRB(70, 268, 875, 1375), 230, Offset(262, 245),
-      Rect.fromLTRB(140, 370, 815, 1300)),
-  Ile('ile2', Rect.fromLTRB(118, 335, 852, 1362), 300, Offset(298, 262),
-      Rect.fromLTRB(175, 420, 800, 1280)),
-];
-
-// 25 premiers niveaux sur la prairie, puis le verger, et ainsi de suite
-Ile ileDe(int n) => iles[n <= 25 ? 0 : ((n - 26) ~/ 35 + 1) % iles.length];
-
-// positions de tout ce qui est a l'ecran
+// positions de tout ce qui est a l'ecran : la grange en haut, la piste de
+// sable tout autour, et le plateau en damier au milieu
 class Geo {
   final Size taille;
   final int w, h;
-  final Ile ile;
-  late final double k, s, rayon;
-  late final Offset decal;
-  late final Rect plateau, piste, image;
+  late final double s, largeur, rayon;
+  late final Rect plateau, piste, dehors, dedans, grange, chemin;
   late final Offset porte, milieu;
   late final List<Offset> tour;
+  late final Path sol;
 
-  Geo(this.taille, this.w, this.h, this.ile) {
-    // l'image de l'ile couvre tout l'ecran
-    k = max(taille.width / 941, taille.height / 1672);
-    decal = Offset((taille.width - 941 * k) / 2, (taille.height - 1672 * k) / 2);
-    image = decal & Size(941 * k, 1672 * k);
-    final zone = Rect.fromLTRB(
-        max(ile.zone.left * k + decal.dx, 8),
-        max(ile.zone.top * k + decal.dy, 118),
-        min(ile.zone.right * k + decal.dx, taille.width - 8),
-        min(ile.zone.bottom * k + decal.dy, taille.height - 96));
+  Geo(this.taille, this.w, this.h) {
+    final lw = taille.width, lh = taille.height;
+    const haut = 100.0, bas = 100.0, e = 1.53;
+    final gw = min(lw * .34, 190.0), gh = gw * 492 / 382;
     // les animaux gardent une taille raisonnable sur les petits niveaux
-    s = min(min(zone.width / w, zone.height / h), taille.width / 11);
-    milieu = zone.center;
-    plateau = Rect.fromCenter(center: milieu, width: s * w, height: s * h);
-    piste = Rect.fromLTRB(ile.piste.left * k + decal.dx,
-        ile.piste.top * k + decal.dy, ile.piste.right * k + decal.dx,
-        ile.piste.bottom * k + decal.dy);
-    rayon = ile.rayon * k;
-    porte = ile.porte * k + decal;
+    s = min(
+        min((lw - 12) / (w + 2 * e), (lh - haut - bas - gh * .9) / (h + 2 * e + .6)),
+        lw / 9);
+    final contenu = gh * .9 + s * .6 + (h + 2 * e) * s;
+    final y0 = haut + max(0.0, (lh - haut - bas - contenu) / 2);
+    final cx = lw / 2;
+    plateau = Rect.fromLTWH(
+        cx - w * s / 2, y0 + gh * .9 + s * .6 + e * s, w * s, h * s);
+    milieu = plateau.center;
+    largeur = 1.35 * s;
+    final ecart = .18 * s;
+    dehors = plateau.inflate(ecart + largeur);
+    dedans = plateau.inflate(ecart);
+    rayon = largeur * 1.3;
+    piste = plateau.inflate(ecart + largeur / 2);
+    porte = Offset(cx, dehors.top - s * .6);
+    grange = Rect.fromLTWH(cx - gw / 2, porte.dy - gh * .97, gw, gh);
+    chemin = Rect.fromLTRB(
+        cx - largeur * .5, porte.dy - s * .2, cx + largeur * .5, dehors.top + largeur);
+    sol = Path.combine(
+        PathOperation.union,
+        Path()
+          ..addRRect(RRect.fromRectAndRadius(dehors, Radius.circular(rayon))),
+        Path()
+          ..addRRect(
+              RRect.fromRectAndRadius(chemin, Radius.circular(largeur * .3))));
     final m = (Path()
-          ..addRRect(RRect.fromRectAndRadius(piste, Radius.circular(rayon))))
+          ..addRRect(RRect.fromRectAndRadius(
+              piste, Radius.circular(rayon - largeur / 2))))
         .computeMetrics()
         .first;
     tour = [
@@ -97,21 +84,21 @@ class Geo {
     ];
   }
 
-  // tourne un vecteur comme le plateau
-  Offset tourner(Offset d, [double a = penche]) => Offset(
-      d.dx * cos(a) - d.dy * sin(a), d.dx * sin(a) + d.dy * cos(a));
-  Offset ecran(Offset p) => milieu + tourner(p - milieu);
-  Offset local(Offset p) => milieu + tourner(p - milieu, -penche);
+  // vue de dessus bien droite : l'ecran et le plateau ont les memes reperes
+  Offset ecran(Offset p) => p;
+  Offset local(Offset p) => p;
 
   Offset caseLocale(int c) => Offset(
       plateau.left + (c % w + .5) * s, plateau.top + (c ~/ w + .5) * s);
-  Offset centre(int c) => ecran(caseLocale(c));
-  // le milieu du corps, a partir de la position (locale) de la tete
+  Offset centre(int c) => caseLocale(c);
+  // le milieu du corps, a partir de la position de la tete
   Offset corps(Bete b, Offset tete) => b.longueur == 1
       ? tete
       : tete - Offset(pasX[b.dir].toDouble(), pasY[b.dir].toDouble()) * (s * .5);
-  // la longueur de l'image a l'ecran
-  double tBete(Bete b) => s * const [2.05, 1.08, 2.05, 1.22, 1.3][b.espece];
+  // la longueur du corps a l'ecran (poussiere, anneaux)
+  double tBete(Bete b) => s * const [2.0, 1.1, 2.0, 1.4, 1.5][b.espece];
+  // l'echelle du modele 3D de l'animal
+  double unite(Bete b) => s * tailles[b.espece];
 
   int proche(Offset o) {
     var meilleur = 0;
@@ -433,9 +420,9 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
       nuage(
           a.p -
               Offset(pasX[a.dir].toDouble(), pasY[a.dir].toDouble()) *
-                  (a.taille * .34) +
-              Offset(0, a.taille * .1),
-          a.taille);
+                  (a.taille * .7) +
+              Offset(0, a.taille * .2),
+          a.taille * 1.8);
     }
     for (final e in glisses.entries) {
       final b = niv.betes[e.key];
@@ -506,7 +493,7 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
   // du plateau jusqu'a la maison : tout droit, la piste, puis la porte
   List<(Offset, double)> trajet(Bete b, Offset tete) {
     final g = geo!;
-    final gros = g.tBete(b);
+    final gros = g.unite(b);
     final q = g.corps(b, tete);
     final d = b.dir;
     final p = g.piste;
@@ -521,7 +508,8 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
     return [
       (sortie, gros),
       for (final o in g.surPiste(sortie, entree)) (o, gros),
-      (g.porte, gros * .4),
+      (Offset(g.porte.dx, g.porte.dy + g.s * .5), gros * .9),
+      (g.porte, gros * .45),
     ];
   }
 
@@ -529,7 +517,7 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
   void toucher(Offset o) {
     final g = geo;
     if (fini || !pret || g == null) return;
-    final q = g.local(o);
+    final q = g.local(o) + Offset(0, g.s * .18);
     if (!g.plateau.inflate(g.s * .6).contains(q)) return;
     // l'animal dont une case est la plus proche du doigt
     Bete? choisi;
@@ -567,7 +555,7 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
     switch (coup.sorte) {
       case Sorte.sortie:
         HapticFeedback.selectionClick();
-        final acteur = Acteur(b, g.ecran(g.corps(b, de)), g.tBete(b));
+        final acteur = Acteur(b, g.ecran(g.corps(b, de)), g.unite(b));
         final points = trajet(b, de);
         var long = 0.0;
         var q = acteur.p;
@@ -575,7 +563,7 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
           long += (p - q).distance;
           q = p;
         }
-        acteur.suivre(points, (long / (g.s * 26)).clamp(.45, 1.0));
+        acteur.suivre(points, (long / (g.s * 22)).clamp(.6, 1.3));
         coureurs.add(acteur);
         nuage(acteur.p, acteur.taille, 4);
         feliciter();
@@ -760,8 +748,8 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
     };
     final message = messages[niveauActuel];
     if (message == null || !mounted) return;
-    const vuesMsg = {3: 'v_poussin', 8: 'v_cochon', 10: 'v_lapin'};
-    final image = vuesMsg[niveauActuel] ?? 'v_mouton';
+    const vuesMsg = {3: 'p3_poussin', 8: 'p3_cochon', 10: 'p3_lapin'};
+    final image = vuesMsg[niveauActuel] ?? 'p3_mouton';
     panneau<void>(
       context,
       niveauActuel == 1 ? 'Comment jouer' : 'Nouveau !',
@@ -797,30 +785,92 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
     annoncer();
   }
   // ---------- dessin du decor (une seule fois) ----------
+  Paint texture(String nom, double taille) {
+    final im = art[nom]!;
+    final k = taille / im.width;
+    return Paint()
+      ..shader = ImageShader(im, TileMode.repeated, TileMode.repeated,
+          Matrix4.diagonal3Values(k, k, 1).storage,
+          filterQuality: FilterQuality.medium);
+  }
+
   ui.Picture dessinerFond(Geo g) {
     final enregistreur = ui.PictureRecorder();
     final c = Canvas(enregistreur);
-    // l'ile en entier
-    poserImage(c, g.ile.image, g.image);
-    // le plateau : une pelouse tondue en damier, aux bords fondus dans l'herbe
-    final zone = g.plateau.inflate(g.s * .6);
-    c.saveLayer(zone.inflate(g.s), Paint());
-    c.drawRect(zone, Paint()..color = const Color(0x1A1F4D00));
+    final l = g.taille.width;
+    final ecran = Offset.zero & g.taille;
+    // la prairie
+    c.drawRect(ecran, texture('t_herbe', l * .45));
+    // un peu de lumiere au centre, plus sombre sur les bords
+    c.drawRect(
+        ecran,
+        Paint()
+          ..shader = ui.Gradient.radial(g.milieu, g.taille.longestSide * .7, [
+            const Color(0x14FFF6C0),
+            const Color(0x00FFFFFF),
+            const Color(0x3A0B3D00)
+          ], [
+            0,
+            .55,
+            1
+          ]));
+    // le decor autour de la piste
+    dessinerDecor(c, g);
+    // l'ombre de la piste dans l'herbe
+    c.drawPath(
+        g.sol.shift(Offset(0, g.s * .1)),
+        Paint()
+          ..color = const Color(0x55245A08)
+          ..maskFilter = MaskFilter.blur(BlurStyle.normal, g.s * .22));
+    // la piste de sable et le chemin de la grange
+    c.drawPath(g.sol, texture('t_sable', l * .35));
+    c.drawPath(
+        g.sol,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = g.s * .09
+          ..color = const Color(0x40A0622A));
+    // le plateau : un cadre de bois clair et un damier de sable
+    final cadre = RRect.fromRectAndRadius(g.dedans, Radius.circular(g.s * .45));
+    c.drawRRect(
+        cadre.shift(Offset(0, g.s * .06)),
+        Paint()
+          ..color = const Color(0x55A0622A)
+          ..maskFilter = MaskFilter.blur(BlurStyle.normal, g.s * .08));
+    c.drawRRect(cadre, Paint()..color = const Color(0xFFD9A35E));
+    c.drawRRect(
+        cadre,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = g.s * .05
+          ..color = const Color(0x88FFF1CC));
+    c.drawRRect(
+        RRect.fromRectAndRadius(
+            g.plateau.inflate(g.s * .07), Radius.circular(g.s * .28)),
+        Paint()..color = const Color(0xFFEDC47A));
+    c.save();
+    c.clipRRect(RRect.fromRectAndRadius(g.plateau, Radius.circular(g.s * .22)));
+    final clair = Paint()..color = const Color(0xFFFAE3A9);
+    final fonce = Paint()..color = const Color(0xFFF0D08C);
     for (var j = 0; j < niv.h; j++) {
       for (var i = 0; i < niv.w; i++) {
-        if ((i + j).isOdd) continue;
         c.drawRect(
-            Rect.fromLTWH(
-                g.plateau.left + i * g.s, g.plateau.top + j * g.s, g.s, g.s),
-            Paint()..color = const Color(0x16FFFFC8));
+            Rect.fromLTWH(g.plateau.left + i * g.s, g.plateau.top + j * g.s,
+                g.s + .5, g.s + .5),
+            (i + j).isEven ? clair : fonce);
       }
     }
-    c.drawRRect(
-        RRect.fromRectAndRadius(zone.deflate(g.s * .3), Radius.circular(g.s)),
+    // le haut du plateau est un peu dans l'ombre du cadre
+    c.drawRect(
+        Rect.fromLTWH(g.plateau.left, g.plateau.top, g.plateau.width, g.s * .3),
         Paint()
-          ..blendMode = BlendMode.dstIn
-          ..maskFilter = MaskFilter.blur(BlurStyle.normal, g.s * .5));
+          ..shader = ui.Gradient.linear(
+              g.plateau.topLeft,
+              g.plateau.topLeft + Offset(0, g.s * .3),
+              const [Color(0x40965A1E), Color(0x00965A1E)]));
     c.restore();
+    // la grange, le chemin entre sous la porte
+    poserImage(c, 'd3_grange', g.grange);
     for (final f in niv.foin) {
       final im = art['d_foin']!;
       poserImage(
@@ -832,6 +882,60 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
               height: g.s * 1.2 * im.height / im.width));
     }
     return enregistreur.endRecording();
+  }
+
+  // arbres, buissons, rochers, fleurs et touffes d'herbe dans la prairie,
+  // toujours places pareil pour un meme niveau
+  void dessinerDecor(Canvas c, Geo g) {
+    final r = Random(niveauActuel * 31 + 7);
+    final l = g.taille.width, ht = g.taille.height;
+    final interdit = [
+      g.dehors.inflate(4),
+      g.grange.inflate(6),
+      g.chemin.inflate(4),
+    ];
+    final poses = <(double, String, Rect)>[];
+    void semer(String nom, double largeur, int nombre) {
+      final im = art[nom]!;
+      for (var k = 0; k < nombre; k++) {
+        for (var essai = 0; essai < 25; essai++) {
+          final tw = largeur * (.85 + r.nextDouble() * .3);
+          final th = tw * im.height / im.width;
+          final x = r.nextDouble() * (l + tw) - tw / 2;
+          final y = 50 + r.nextDouble() * (ht - 20);
+          final rect = Rect.fromLTWH(x - tw / 2, y - th, tw, th);
+          final pied = Rect.fromLTWH(x - tw * .35, y - th * .35, tw * .7, th * .35);
+          if (interdit.any((z) => z.overlaps(pied))) continue;
+          if (poses.any((p) => p.$3.deflate(tw * .25).overlaps(rect.deflate(tw * .25)))) {
+            continue;
+          }
+          poses.add((y, nom, rect));
+          break;
+        }
+      }
+    }
+
+    semer('d3_arbre', l * .24, 5);
+    semer('d3_sapin', l * .16, 3);
+    semer('d3_buisson', l * .14, 6);
+    semer('d3_rocher', l * .08, 3);
+    for (final f in ['d3_fleur_b', 'd3_fleur_r', 'd3_fleur_j']) {
+      semer(f, l * .045, 6);
+    }
+    semer('d3_herbe', l * .05, 14);
+    poses.sort((a, b) => a.$1.compareTo(b.$1));
+    for (final (_, nom, rect) in poses) {
+      // une ombre douce au pied
+      c.drawOval(
+          Rect.fromCenter(
+              center: Offset(rect.center.dx + rect.width * .06, rect.bottom - rect.height * .06),
+              width: rect.width * .8,
+              height: rect.height * .22),
+          Paint()
+            ..color = const Color(0x33204A00)
+            ..maskFilter = MaskFilter.blur(BlurStyle.normal, rect.width * .05));
+      poserImage(c, nom, rect);
+    }
   }
 
   // ombres de nuages qui passent sur l'ile, et la porte qui brille
@@ -956,96 +1060,60 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
         alerte ? const Color(0xFFFF5A4E) : Colors.white, const Color(0xFF0B1240));
   }
 
-  // un animal vu de dessus : l'image a la tete en haut, on la fait tourner.
-  // L'image est posee sur une petite grille souple : la tete se balance, la
-  // queue remue, le corps ondule quand il court.
-  static const _cols = 4, _lignes = 8;
-  final _textures = <String, Float32List>{};
-  final _peintures = <String, Paint>{};
-  late final Uint16List _triangles = () {
-    final idx = <int>[];
-    for (var j = 0; j < _lignes; j++) {
-      for (var i = 0; i < _cols; i++) {
-        final a = j * (_cols + 1) + i, b = a + 1, c = a + _cols + 1, d = c + 1;
-        idx.addAll([a, b, c, b, d, c]);
-      }
-    }
-    return Uint16List.fromList(idx);
-  }();
-
-  void dessinerVue(Canvas c, int espece, Offset centre, double angle, double long,
-      {double sx = 1,
-      double sy = 1,
-      double alpha = 1,
-      double tete = 0,
-      double queue = 0,
-      double onde = 0,
-      double phase = 0,
-      double souffle = 0}) {
-    final nom = espece == heros ? vueHeros(niveauActuel) : vues[espece];
-    final im = art[nom]!;
-    final larg = long * im.width / im.height;
-    final tex = _textures.putIfAbsent(nom, () {
-      final l = Float32List((_cols + 1) * (_lignes + 1) * 2);
-      for (var j = 0; j <= _lignes; j++) {
-        for (var i = 0; i <= _cols; i++) {
-          final k = j * (_cols + 1) + i;
-          l[k * 2] = i / _cols * im.width;
-          l[k * 2 + 1] = j / _lignes * im.height;
-        }
-      }
-      return l;
-    });
-    final pos = Float32List(tex.length);
-    for (var j = 0; j <= _lignes; j++) {
-      final b = j / _lignes - .5; // -0.5 = la tete
-      final wt = ((-.12 - b) / .38).clamp(0.0, 1.0);
-      final wq = ((b - .18) / .32).clamp(0.0, 1.0);
-      final decale = wt * wt * tete * long * .1 +
-          wq * wq * queue * long * .11 +
-          sin(b * pi * 2 + phase) * onde * larg * .07;
-      for (var i = 0; i <= _cols; i++) {
-        final k = j * (_cols + 1) + i;
-        final a = i / _cols - .5;
-        pos[k * 2] = (a * larg * (1 + souffle * .03) + decale) * sx;
-        pos[k * 2 + 1] = b * long * sy;
-      }
-    }
-    final v = ui.Vertices.raw(ui.VertexMode.triangles, pos,
-        textureCoordinates: tex, indices: _triangles);
-    var peinture = _peintures.putIfAbsent(
-        nom,
-        () => Paint()
-          ..shader = ImageShader(im, TileMode.clamp, TileMode.clamp,
-              Matrix4.identity().storage,
-              filterQuality: FilterQuality.medium));
-    if (alpha < 1) {
-      peinture = Paint()
-        ..shader = peinture.shader
-        ..color = Color.fromRGBO(0, 0, 0, alpha.clamp(0.0, 1.0));
-    }
+  // un animal en 3D : une image de sa planche, posee sur le sol.
+  // pose 0 = repos, 1 = clin d'oeil, 2 a 7 = la marche
+  void poserBete(Canvas c, int espece, int dir, int pose, Offset pied,
+      double unite,
+      {double sx = 1, double sy = 1, double alpha = 1}) {
+    final im = art[planches[espece]]!;
+    const cote = 220.0;
+    final cadre = 2.84 * unite;
     c.save();
-    c.translate(centre.dx, centre.dy);
-    c.rotate(angle);
-    c.drawVertices(v, BlendMode.srcOver, peinture);
+    c.translate(pied.dx, pied.dy);
+    c.scale(sx, sy);
+    c.drawImageRect(
+        im,
+        Rect.fromLTWH(pose * cote, dir * cote, cote, cote),
+        Rect.fromCenter(
+            center: Offset(0, -.281 * unite), width: cadre, height: cadre),
+        Paint()
+          ..filterQuality = FilterQuality.medium
+          ..color = Color.fromRGBO(255, 255, 255, alpha.clamp(0.0, 1.0)));
     c.restore();
-    v.dispose();
   }
 
-  void dessinerBete(Canvas c, Geo g, Bete b) {
+  // son ombre douce, posee avant tous les animaux
+  void ombreBete(Canvas c, int espece, int dir, Offset pied, double unite,
+      [double alpha = 1]) {
+    final (lg, la) = traces[espece];
+    final horizontal = dir.isOdd;
+    final ow = (horizontal ? lg : la) * unite * 1.15;
+    final oh = (horizontal ? la : lg) * unite * .89 * 1.15;
+    poserImage(
+        c,
+        'o_ombre',
+        Rect.fromCenter(
+            center: pied + Offset(unite * .07, unite * .06),
+            width: ow,
+            height: oh),
+        alpha: .75 * alpha.clamp(0.0, 1.0));
+  }
+
+  // ou il est, et ce qu'il fait en ce moment
+  (Offset, int, int, double, double, double) etatBete(Geo g, Bete b) {
     final tete = teteLocale(b);
-    final base = g.ecran(g.corps(b, tete));
+    var pied = g.corps(b, tete);
     final gl = glisses[b.id];
+    final u = g.unite(b);
     final phase = (b.id * 1.37) % 3.7;
     // ils tombent du ciel au debut du niveau
-    final arrivee =
-        ((t - debut - (b.id % 31) * .02) / .4).clamp(0.0, 1.0);
-    final chute = 1 + (1 - Curves.easeOutBack.transform(arrivee)) * .6;
-    var angle = b.dir * pi / 2;
-    var sx = 1.0, sy = 1 + .02 * sin(t * 2.4 + phase);
-    // de temps en temps, il tourne la tete
-    final v = (t + b.id * 2.3) % 9;
-    if (v < .7 && gl == null) angle += sin(v / .7 * pi) * .2 * (b.id.isEven ? 1 : -1);
+    final arrivee = ((t - debut - (b.id % 31) * .02) / .4).clamp(0.0, 1.0);
+    pied -= Offset(0, (1 - Curves.easeOutBack.transform(arrivee)) * g.s * 3);
+    var dir = b.dir;
+    var pose = 0;
+    var sx = 1.0, sy = 1 + .025 * sin(t * 2.4 + phase);
+    // il cligne des yeux de temps en temps
+    if ((t + b.id * 1.9) % 4.3 < .14) pose = 1;
     final choc = chocs[b.id];
     if (choc != null) {
       final k = sin(choc / .16 * pi);
@@ -1055,7 +1123,7 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
     final bq = bouscules[b.id];
     if (bq != null && t >= bq) {
       final k = (t - bq) / .35;
-      angle += sin(k * pi * 5) * .18 * (1 - k);
+      pied += Offset(sin(k * pi * 5) * .12 * u * (1 - k), 0);
       sy -= .08 * sin(k * pi) * (1 - k);
     }
     if (gl != null) {
@@ -1065,56 +1133,47 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
         sy -= .14 * k;
         sx += .08 * k;
       } else {
-        final pas = (t - gl.debut) / .05;
-        angle += sin(pas * pi) * .1;
-        sy += .1;
-        sx -= .05;
+        final k = (t - gl.debut) / gl.duree;
+        pose = 2 + ((t - gl.debut) / .045).floor() % 6;
+        // le peureux fait demi-tour pour revenir a sa place
+        if (gl.peur && k > .45) dir = (dir + 2) % 4;
+        sy += .04;
       }
     }
     if (secoue == b.id && tSecoue > 0) {
       final k = (.45 - tSecoue) / .45;
-      angle += sin(k * pi * 6) * .25 * (1 - k);
+      pied += Offset(sin(k * pi * 6) * .14 * u * (1 - k), 0);
     } else if (b.espece == lapin && gl == null) {
       // le peureux tremble
-      angle += sin(t * 31 + phase) * .03;
+      pied += Offset(sin(t * 31 + phase) * .025 * u, 0);
     }
-    var gros = 1.0;
-    final u = (t + b.id * 2.9) % (b.espece == poussin ? 6.0 : 23.0);
-    if (gl == null && u < .4) gros += sin(u / .4 * pi) * .12;
+    // de petits sauts : le poussin sautille, les autres se gonflent
+    final v = (t + b.id * 2.9) % (b.espece == poussin ? 5.0 : 19.0);
+    if (gl == null && v < .4) {
+      if (b.espece == poussin) {
+        pied -= Offset(0, sin(v / .4 * pi) * .3 * u);
+      } else {
+        sy += sin(v / .4 * pi) * .07;
+        sx += sin(v / .4 * pi) * .04;
+      }
+    }
+    return (pied, dir, pose, sx, sy, arrivee);
+  }
+
+  void dessinerBete(Canvas c, Geo g, Bete b) {
+    final (pied, dir, pose, sx, sy, alpha) = etatBete(g, b);
+    final u = g.unite(b);
     if (tRouge > 0 && sin(tRouge * 18) > 0) {
-      c.drawCircle(base, g.tBete(b) * .45,
+      c.drawCircle(pied, g.tBete(b) * .45,
           Paint()..color = const Color(0x88FF2020));
     }
-    // au repos : il respire, balance la tete, remue la queue
-    var balTete = sin(t * 1.7 + phase * 2) * .25;
-    var balQueue = sin(t * 3.1 + phase) * .35;
-    var onde = 0.0, ph = 0.0;
-    if (gl != null && t >= gl.debut) {
-      // il court : tout le corps ondule
-      final foulee = (t - gl.debut) / .05;
-      balTete = sin(foulee * pi) * .6;
-      balQueue = sin(foulee * pi + 1) * 1.1;
-      onde = .8;
-      ph = foulee * pi;
-    }
-    if (bq != null && t >= bq) {
-      balQueue += sin((t - bq) * 40) * .8 * (1 - (t - bq) / .35);
-    }
-    dessinerVue(c, b.espece, base, angle, g.tBete(b) * chute * gros,
-        sx: sx,
-        sy: sy,
-        alpha: arrivee,
-        tete: balTete,
-        queue: balQueue,
-        onde: onde,
-        phase: ph,
-        souffle: sin(t * 2.4 + phase));
-    if (b.espece == heros) dessinerBombe(c, g, b, base, g.tBete(b));
+    poserBete(c, b.espece, dir, pose, pied, u, sx: sx, sy: sy, alpha: alpha);
+    if (b.espece == heros) dessinerBombe(c, g, b, pied, u);
   }
 
   // la bombe du petit loup, avec son compteur
-  void dessinerBombe(Canvas c, Geo g, Bete b, Offset p, double taille) {
-    final o = p + Offset(taille * .45, -taille * .42);
+  void dessinerBombe(Canvas c, Geo g, Bete b, Offset p, double u) {
+    final o = p + Offset(u * .6, -u * 1.75);
     if (b.chrono) {
       final r = resteChrono.ceil().clamp(0, 999);
       bombe(c, o, g.s * .42, '$r', r <= 10);
@@ -1124,16 +1183,12 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
     }
   }
 
+  // un animal qui court vers la grange
   void enCourse(Canvas c, Geo g, Acteur a) {
-    final pas = a.dist / (g.s * .28);
-    final k = sin(pas * pi);
-    dessinerVue(c, a.b.espece, a.p, a.angle + k * .08, a.taille * (1 + k.abs() * .06),
-        sx: 1 - k.abs() * .04,
-        sy: 1.05,
-        tete: sin(pas * pi) * .7,
-        queue: sin(pas * pi + 1) * 1.2,
-        onde: 1,
-        phase: pas * pi);
+    final pas = a.dist / (g.s * .2);
+    final saut = sin(pas * pi / 2).abs() * .07 * a.taille;
+    poserBete(c, a.b.espece, a.dir, 2 + pas.floor() % 6,
+        a.p - Offset(0, saut), a.taille);
   }
 
   void peindre(Canvas c, Size taille) {
@@ -1162,10 +1217,16 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
           alpha: ((1 - k) * 1.2).clamp(0.0, 1.0));
     }
     final dessins = <(double, void Function())>[];
+    // d'abord toutes les ombres, puis les animaux du fond vers l'avant
     for (final b in niv.betes) {
       if (etat.pos[b.id] == null && !glisses.containsKey(b.id)) continue;
-      final y = g.ecran(g.corps(b, teteLocale(b))).dy;
+      final y = g.corps(b, teteLocale(b)).dy;
+      final (pied, dir, _, _, _, alpha) = etatBete(g, b);
+      ombreBete(c, b.espece, dir, Offset(pied.dx, y), g.unite(b), alpha);
       dessins.add((y, () => dessinerBete(c, g, b)));
+    }
+    for (final a in coureurs) {
+      ombreBete(c, a.b.espece, a.dir, a.p, a.taille);
     }
     for (final a in coureurs) {
       dessins.add((a.p.dy, () => enCourse(c, g, a)));
@@ -1221,6 +1282,23 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
               : Color.fromRGBO(255, 205, 20, alpha),
           Color.fromRGBO(255, 255, 255, alpha));
     }
+  }
+
+  // la loupe : on grossit le troupeau, puis on revient a la vue entiere
+  void zoomer() {
+    final g = geo;
+    if (g == null) return;
+    if (zoom.value.getMaxScaleOnAxis() > 1.2) {
+      zoom.value = Matrix4.identity();
+      return;
+    }
+    const k = 1.8;
+    final c = g.milieu;
+    zoom.value = Matrix4.identity()
+      ..setEntry(0, 0, k)
+      ..setEntry(1, 1, k)
+      ..setEntry(0, 3, g.taille.width / 2 - c.dx * k)
+      ..setEntry(1, 3, g.taille.height / 2 - c.dy * k);
   }
 
   // ---------- ecran ----------
@@ -1350,13 +1428,13 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFF8FD3FF),
+      backgroundColor: const Color(0xFF6DBB45),
       body: !pret
           ? const Center(child: CircularProgressIndicator())
           : LayoutBuilder(builder: (context, k) {
               final taille = Size(k.maxWidth, k.maxHeight);
               if (geo == null || geo!.taille != taille) {
-                geo = Geo(taille, niv.w, niv.h, ileDe(niveauActuel));
+                geo = Geo(taille, niv.w, niv.h);
                 fond = dessinerFond(geo!);
               }
               return Stack(children: [
@@ -1382,6 +1460,12 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
                       child: Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
+                            bouton(
+                                'i2_loupe',
+                                zoom.value.getMaxScaleOnAxis() > 1.2
+                                    ? 'Tout voir'
+                                    : 'Zoom',
+                                () => setState(zoomer)),
                             bouton(
                                 'i2_retour',
                                 'Annuler',

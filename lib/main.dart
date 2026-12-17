@@ -329,7 +329,7 @@ class _AccueilState extends State<Accueil> with SingleTickerProviderStateMixin {
               CircleAvatar(
                 radius: 15,
                 backgroundColor: const Color(0xFF8FD3FF),
-                backgroundImage: AssetImage('${dossier}v_loup.webp'),
+                backgroundImage: AssetImage('${dossier}h_loup1.webp'),
               ),
               const SizedBox(width: 8),
               Column(

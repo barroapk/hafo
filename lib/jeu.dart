@@ -151,8 +151,9 @@ int nombreDe(int n, int sorte) {
     4, 6, 8, 10, 12, 15, 20, 15, 15, 28, 25, 27, 30, 38, 30, //
     30, 45, 40, 40, 60, 45, 48, 52, 55, 70, 60, 63, 66, 70, 90
   ];
-  if (n <= 30) return debut[n - 1];
-  final base = min(100, 90 + (n - 30) * 2);
+  // 100 animaux au plus : un grand troupeau serre, comme une vraie ferme
+  if (n <= 30) return min(100, debut[n - 1]);
+  final base = min(100, 70 + (n - 30));
   const part = [1.0, .75, .85, 1.0, 1.0];
   return (base * part[sorte]).round();
 }
@@ -182,19 +183,18 @@ Niveau fabriquer(int numero) {
   final rangHeros = avecHeros ? nombre * (35 + r.suivant(25)) ~/ 100 : -1;
   final chrono = avecHeros && numero >= 50 && sorte == tresDifficile;
 
-  // la forme du troupeau : un ovale un peu plus haut que large
-  const remplissage = [.7, .74, .78, .82, .85];
+  // la forme du troupeau : un rectangle aux coins arrondis, bien rempli
+  const remplissage = [.9, .92, .94, .95, .96];
   final aire = nombre * 1.7 / remplissage[sorte];
-  final ry = sqrt(aire * 1.3 / pi), rx = ry / 1.3;
+  final ry = sqrt(aire * 1.3 / 3.86), rx = ry / 1.3;
+  double norme(int c) => pow(
+      pow(((c % gw - gw / 2 + .5) / rx).abs(), 6) +
+          pow(((c ~/ gw - gh / 2 + .5) / ry).abs(), 6),
+      1 / 6).toDouble();
   var forme = <bool>[];
   var dedans = <int>[];
   void tracer(double k) {
-    forme = [
-      for (var c = 0; c < gw * gh; c++)
-        pow((c % gw - gw / 2 + .5) / (rx * k), 2) +
-                pow((c ~/ gw - gh / 2 + .5) / (ry * k), 2) <=
-            1
-    ];
+    forme = [for (var c = 0; c < gw * gh; c++) norme(c) <= k];
     dedans = [
       for (var c = 0; c < gw * gh; c++)
         if (forme[c]) c
@@ -217,71 +217,75 @@ Niveau fabriquer(int numero) {
 
   final betes = <Bete>[];
   final cellules = <int>[];
-  var essais = 0;
   const bloque = [0, 1, 2, 4, 6];
+  // a chaque animal, on essaie toutes les places et on garde la meilleure
   while (betes.length < nombre && agrandi < 4) {
-    if (essais >= nombre * 25) {
+    final e0 = betes.length == rangHeros ? heros : choisir();
+    (int, int, int, List<int>, List<int>)? meilleur;
+    var score = -1000000000;
+    for (final e in estPetit(e0) ? [e0] : [e0, poussin]) {
+      for (final tete in dedans) {
+        if (occ[tete] != -1) continue;
+        // la direction qui sort tout droit du troupeau
+        final ox = (tete % gw - gw / 2 + .5) / rx;
+        final oy = (tete ~/ gw - gh / 2 + .5) / ry;
+        final dehors = ox.abs() > oy.abs() ? (ox > 0 ? 1 : 3) : (oy > 0 ? 2 : 0);
+        final dist = norme(tete);
+        for (var d = 0; d < 4; d++) {
+          final cases = <int>[tete];
+          if (!estPetit(e)) {
+            final q = voisin(tete, (d + 2) % 4, gw, gh);
+            if (q == null || occ[q] != -1 || !forme[q]) continue;
+            cases.add(q);
+          }
+          // la sortie doit etre libre
+          final chemin = <int>[];
+          var cur = tete;
+          var libre = true;
+          while (true) {
+            final nx = voisin(cur, d, gw, gh);
+            if (nx == null) break;
+            if (occ[nx] != -1) {
+              libre = false;
+              break;
+            }
+            chemin.add(nx);
+            cur = nx;
+          }
+          if (!libre) continue;
+          // serre contre ses voisins, en travers des autres
+          var voisins = 0, pareils = 0, croise = 0;
+          for (final c in cases) {
+            for (var dd = 0; dd < 4; dd++) {
+              final n = voisin(c, dd, gw, gh);
+              if (n != null && occ[n] >= 0 && !cases.contains(n)) {
+                voisins++;
+                if (dirc[n] == d) pareils++;
+              }
+            }
+            croise += traverse[c];
+          }
+          final s = (d != dehors ? 5 : 0) +
+              voisins * 6 +
+              pareils +
+              croise * bloque[sorte] -
+              (dist * 24).floor() +
+              r.suivant(6);
+          if (s > score) {
+            score = s;
+            meilleur = (e, d, tete, cases, chemin);
+          }
+        }
+      }
+      if (meilleur != null) break;
+    }
+    final m = meilleur;
+    if (m == null) {
+      // plus de place : le troupeau s'agrandit un peu
       agrandi++;
-      essais = 0;
       tracer(1 + agrandi * .08);
       continue;
     }
-    essais++;
-    (int, int, int, List<int>, List<int>)? meilleur;
-    var score = -1000000000;
-    for (var k = 0; k < 16; k++) {
-      final e = betes.length == rangHeros ? heros : choisir();
-      final d = r.suivant(4);
-      final tete = dedans[r.suivant(dedans.length)];
-      if (occ[tete] != -1) continue;
-      final cases = <int>[tete];
-      if (!estPetit(e)) {
-        final q = voisin(tete, (d + 2) % 4, gw, gh);
-        if (q == null || occ[q] != -1 || !forme[q]) continue;
-        cases.add(q);
-      }
-      // la sortie doit etre libre
-      final chemin = <int>[];
-      var cur = tete;
-      var libre = true;
-      while (true) {
-        final nx = voisin(cur, d, gw, gh);
-        if (nx == null) break;
-        if (occ[nx] != -1) {
-          libre = false;
-          break;
-        }
-        chemin.add(nx);
-        cur = nx;
-      }
-      if (!libre) continue;
-      // serre contre ses voisins, et si possible dans le meme sens
-      var voisins = 0, pareils = 0, croise = 0;
-      for (final c in cases) {
-        for (var dd = 0; dd < 4; dd++) {
-          final n = voisin(c, dd, gw, gh);
-          if (n != null && occ[n] >= 0 && !cases.contains(n)) {
-            voisins++;
-            if (dirc[n] == d) pareils++;
-          }
-        }
-        croise += traverse[c];
-      }
-      // on remplit du centre vers le bord
-      final dist = sqrt(pow((tete % gw - gw / 2 + .5) / rx, 2) +
-          pow((tete ~/ gw - gh / 2 + .5) / ry, 2));
-      final s = voisins * 6 +
-          pareils * 3 +
-          croise * bloque[sorte] -
-          (dist * 24).floor() +
-          r.suivant(3);
-      if (s > score) {
-        score = s;
-        meilleur = (e, d, tete, cases, chemin);
-      }
-    }
-    final m = meilleur;
-    if (m == null) continue;
     final (e, d, tete, cases, chemin) = m;
     final id = betes.length;
     for (final c in cases) {
@@ -295,12 +299,12 @@ Niveau fabriquer(int numero) {
     betes.add(Bete(id, e, tete, d, bombe: e == heros ? 0 : null));
   }
 
-  // on recadre sur le troupeau, avec une case de marge
+  // on recadre juste sur le troupeau
   final tout = [...cellules, ...foin0];
-  final x0 = max(0, tout.map((c) => c % gw).reduce(min) - 1);
-  final x1 = min(gw - 1, tout.map((c) => c % gw).reduce(max) + 1);
-  final y0 = max(0, tout.map((c) => c ~/ gw).reduce(min) - 1);
-  final y1 = min(gh - 1, tout.map((c) => c ~/ gw).reduce(max) + 1);
+  final x0 = tout.map((c) => c % gw).reduce(min);
+  final x1 = tout.map((c) => c % gw).reduce(max);
+  final y0 = tout.map((c) => c ~/ gw).reduce(min);
+  final y1 = tout.map((c) => c ~/ gw).reduce(max);
   final w = x1 - x0 + 1, h = y1 - y0 + 1;
   int conv(int c) => (c ~/ gw - y0) * w + (c % gw - x0);
   final finales = [
