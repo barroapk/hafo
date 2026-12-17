@@ -6,6 +6,8 @@ import 'art.dart';
 import 'jeu.dart';
 import 'loup.dart';
 import 'plateau.dart';
+import 'aventure.dart' show Aventure;
+import 'match.dart' show sorteA;
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -201,7 +203,7 @@ class _AccueilState extends State<Accueil> with SingleTickerProviderStateMixin {
 
   Future<void> jouer() async {
     HapticFeedback.mediumImpact();
-    await Navigator.push(context, fondu(const Jeu()));
+    await Navigator.push(context, fondu(const Aventure()));
     if (mounted) setState(() {});
   }
 
@@ -260,7 +262,7 @@ class _AccueilState extends State<Accueil> with SingleTickerProviderStateMixin {
   Widget build(BuildContext context) {
     final taille = MediaQuery.of(context).size;
     final marges = MediaQuery.of(context).padding;
-    final sorte = sorteDe(niveauActuel);
+    final sorte = sorteA(niveauActuel);
     final (etape, prochain, part) = evolution();
     final couleurs = sorte == tresDifficile
         ? const [Color(0xFFC08CFF), Color(0xFF6D28D9)]

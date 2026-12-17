@@ -10,10 +10,16 @@ const dossier = 'assets/images/';
 // ---------- sauvegarde sur le telephone ----------
 late SharedPreferences memoire;
 String pseudo = 'LoupBlanc';
+// les pattes d'or (pour les bonus) et les etoiles gagnees a chaque niveau
+int pattes = 3;
+String etoilesNiveaux = '';
 
 Future<void> chargerSauvegarde() async {
   memoire = await SharedPreferences.getInstance();
-  niveauActuel = memoire.getInt('niveau') ?? 1;
+  // l'aventure (nouveau jeu) repart du niveau 1
+  niveauActuel = memoire.getInt('niveauAventure') ?? 1;
+  pattes = memoire.getInt('pattes') ?? 3;
+  etoilesNiveaux = memoire.getString('etoiles') ?? '';
   var p = memoire.getString('pseudo');
   if (p == null) {
     // LoupBlanc + un petit code unique, que le joueur pourra changer
@@ -25,7 +31,24 @@ Future<void> chargerSauvegarde() async {
   pseudo = p;
 }
 
-void sauver() => memoire.setInt('niveau', niveauActuel);
+void sauver() {
+  memoire.setInt('niveauAventure', niveauActuel);
+  memoire.setInt('pattes', pattes);
+  memoire.setString('etoiles', etoilesNiveaux);
+}
+
+// garde le meilleur nombre d'etoiles d'un niveau
+void noterEtoiles(int niveau, int etoiles) {
+  final l = etoilesNiveaux.padRight(niveau, '0').split('');
+  final avant = int.tryParse(l[niveau - 1]) ?? 0;
+  if (etoiles > avant) l[niveau - 1] = '$etoiles';
+  etoilesNiveaux = l.join();
+  sauver();
+}
+
+int etoilesDe(int niveau) => niveau <= etoilesNiveaux.length
+    ? int.tryParse(etoilesNiveaux[niveau - 1]) ?? 0
+    : 0;
 final art = <String, ui.Image>{};
 
 Future<void> chargerArt(List<String> noms) async {
