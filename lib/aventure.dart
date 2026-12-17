@@ -127,6 +127,9 @@ class _AventureState extends State<Aventure>
   final atterris = <int, double>{};
   final abimes = <int, double>{};
   final sauts = <int, double>{}; // un animal qui saute de joie
+  final joies = <int, double>{}; // un voisin content qui sautille
+  final anneaux = <(Offset, double, Color)>[]; // le "pop" d'un depart
+  var tire = Offset.zero; // l'animal suit le doigt avant l'echange
   final partants = <Partant>[];
   final parachutes = <Parachutage>[];
   final etincelles = <Etincelle>[];
@@ -177,9 +180,12 @@ class _AventureState extends State<Aventure>
     bonusActif = null;
     indice = null;
     reaction = null;
-    for (final l in [mouv, apparus, atterris, abimes, sauts]) {
+    for (final l in [mouv, apparus, atterris, abimes, sauts, joies]) {
       l.clear();
     }
+    anneaux.clear();
+    tire = Offset.zero;
+    depart = null;
     partants.clear();
     parachutes.clear();
     etincelles.clear();
@@ -215,6 +221,8 @@ class _AventureState extends State<Aventure>
     bulles.removeWhere((b) => t - b.debut > 1.1);
     rayons.removeWhere((r) => t - r.debut > .5);
     liberes.removeWhere((l) => t - l.debut > 1.0);
+    anneaux.removeWhere((a) => t - a.$2 > .35);
+    joies.removeWhere((_, v) => t - v > .6);
     mouv.removeWhere((_, m) => t >= m.debut + m.duree);
     tSecousse = max(0.0, tSecousse - dt);
     // une idee si le joueur hesite
@@ -249,7 +257,7 @@ class _AventureState extends State<Aventure>
   }
 
   // ---------- un coup ----------
-  Future<void> jouer(int a, int b) async {
+  Future<void> jouer(int a, int b, [Offset elan = Offset.zero]) async {
     if (occupe || fini) return;
     final qa = g.p[a], qb = g.p[b];
     if (qa == null || qb == null) return;
@@ -263,7 +271,7 @@ class _AventureState extends State<Aventure>
       if (!qa.libre) {
         abimes[qa.id] = t;
       } else {
-        glisser(qa, caseG(a), caseG(b), .13);
+        glisser(qa, caseG(a) + elan, caseG(b), .13);
         glisser(qb, caseG(b), caseG(a), .13);
         await pause(.14);
         glisser(qa, caseG(b), caseG(a), .16);
@@ -277,7 +285,7 @@ class _AventureState extends State<Aventure>
     avant = g.copie();
     coupsAvant = coups;
     setState(() => coups--);
-    glisser(qa, caseG(a), caseG(b), .16);
+    glisser(qa, caseG(a) + elan, caseG(b), .16);
     glisser(qb, caseG(b), caseG(a), .16);
     await pause(.17);
     final combo = g.estCombo(a, b);
@@ -323,12 +331,19 @@ class _AventureState extends State<Aventure>
 
   Future<void> cascade(Effacement? e) async {
     var chaine = 1;
-    while (e != null) {
-      await montrer(e);
-      final ch = g.tomber();
-      await faireTomber(ch);
-      chaine++;
-      e = g.etape(chaine);
+    try {
+      while (e != null) {
+        await montrer(e);
+        final ch = g.tomber();
+        await faireTomber(ch);
+        chaine++;
+        e = g.etape(chaine);
+      }
+    } catch (err) {
+      debugPrint('cascade : $err');
+      try {
+        await faireTomber(g.tomber());
+      } catch (_) {}
     }
     if (chaine >= 3) feliciter(chaine);
     if (!fini && g.trouverCoup() == null) {
@@ -387,8 +402,27 @@ class _AventureState extends State<Aventure>
       partants.add(Partant(q, o, t + hasard.nextDouble() * .08,
           vise ? Offset(ecran.width * .46, 60) : null,
           (hasard.nextDouble() - .5) * 2));
-      eclats(o, 1, couleurDe(q), 0, 120);
-      if (hasard.nextDouble() < .35) eclats(o, 1, Colors.white, 3, 90);
+      anneaux.add((o, t, couleurDe(q)));
+      eclats(o, 3, couleurDe(q), 0, 150);
+      if (hasard.nextDouble() < .3) eclats(o, 1, Colors.white, 1, 110);
+      if (hasard.nextDouble() < .25) eclats(o, 1, Colors.white, 3, 90);
+    }
+    // les voisins sont contents pour leurs amis : ils sautillent
+    final vides = {for (final (i, _) in e.partis) i};
+    for (final i in vides) {
+      final x = i % niv.w;
+      for (final d in [
+        i - niv.w,
+        i + niv.w,
+        if (x > 0) i - 1,
+        if (x < niv.w - 1) i + 1
+      ]) {
+        if (d < 0 || d >= niv.w * niv.h || vides.contains(d)) continue;
+        final q = g.p[d];
+        if (q != null && q.estAnimal && q.libre) {
+          joies[q.id] = t + hasard.nextDouble() * .12;
+        }
+      }
     }
     for (final (i, sp, cibles) in e.effets) {
       final col = sp == loup ? Colors.white : const Color(0xFFFFF4C2);
@@ -465,10 +499,11 @@ class _AventureState extends State<Aventure>
       final a = caseG(i);
       final de = Offset(a.dx, ligne.toDouble());
       final d = (a.dy - de.dy).abs();
-      final duree = .14 + .045 * d;
-      glisser(q, de, a, duree, chute: true);
-      atterris[q.id] = t + duree;
-      fin = max(fin, duree);
+      final retard = (niv.h - 1 - a.dy) * .012;
+      final duree = .1 + .1 * sqrt(d);
+      mouv[q.id] = Glisse(de, a, t + retard, duree, true);
+      atterris[q.id] = t + retard + duree;
+      fin = max(fin, retard + duree);
     }
     await pause(fin + .02);
   }
@@ -922,7 +957,14 @@ class _AventureState extends State<Aventure>
       return;
     }
     final v = o - o0;
-    if (v.distance < c * .35) return;
+    if (v.distance < c * .35) {
+      // l'animal suit un peu le doigt
+      final q = g.p[d];
+      if (q != null && q.libre) {
+        tire = v.dx.abs() > v.dy.abs() ? Offset(v.dx, 0) : Offset(0, v.dy);
+      }
+      return;
+    }
     final x = d % niv.w, y = d ~/ niv.w;
     int? b;
     if (v.dx.abs() > v.dy.abs()) {
@@ -933,7 +975,9 @@ class _AventureState extends State<Aventure>
       if (v.dy < 0 && y > 0) b = d - niv.w;
     }
     depart = null;
-    if (b != null && niv.forme[b]) jouer(d, b);
+    final elan = tire / c;
+    tire = Offset.zero;
+    if (b != null && niv.forme[b]) jouer(d, b, elan);
   }
 
   // ---------- dessin ----------
@@ -971,6 +1015,18 @@ class _AventureState extends State<Aventure>
 
   void peindre(Canvas cv, Size taille) {
     if (!pret) return;
+    final n = cv.getSaveCount();
+    try {
+      _peindre(cv, taille);
+    } catch (e) {
+      debugPrint('dessin : $e');
+    }
+    while (cv.getSaveCount() > n) {
+      cv.restore();
+    }
+  }
+
+  void _peindre(Canvas cv, Size taille) {
     final im = art[fond]!;
     final k = max(taille.width / im.width, taille.height / im.height);
     poserImage(
@@ -980,18 +1036,44 @@ class _AventureState extends State<Aventure>
             center: taille.center(Offset.zero),
             width: im.width * k,
             height: im.height * k));
-    // des lucioles qui flottent doucement
-    for (var n = 0; n < 14; n++) {
-      final u = (t * (.02 + n % 5 * .006) + n * .137) % 1;
-      final o = Offset(
-          taille.width * ((n * .618) % 1) + sin(t * .7 + n) * 18,
-          taille.height * (1 - u));
-      cv.drawCircle(
-          o,
-          2 + (n % 3),
-          Paint()
-            ..color = Color.fromRGBO(170, 230, 255, .25 + .25 * sin(t * 2 + n).abs())
-            ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3));
+    // des papillons qui volent sur la ferme
+    const ailes = [
+      Color(0xFFFF8FC8), Color(0xFFFFD84A), Color(0xFF7FD6FF), Color(0xFFFFFFFF),
+      Color(0xFFFFA54A), Color(0xFFC59BFF)
+    ];
+    for (var n = 0; n < 6; n++) {
+      final s = t * (.06 + n * .012) + n * 1.3;
+      final p = Offset(
+          taille.width * (.5 + .46 * sin(s * 1.3 + n)),
+          taille.height *
+              ((n.isEven ? .1 : .72) + .1 * sin(s * 2.1 + n * 2)) +
+              sin(t * 5 + n) * 4);
+      final bat = .25 + .75 * sin(t * 15 + n * 2).abs();
+      final l = 10.0 + n % 3 * 2;
+      cv.save();
+      cv.translate(p.dx, p.dy);
+      cv.rotate(cos(s * 1.3 + n) * .35);
+      final aile = Paint()..color = ailes[n].withOpacity(.92);
+      for (final cote in const [-1.0, 1.0]) {
+        cv.drawOval(
+            Rect.fromCenter(
+                center: Offset(cote * l * .45 * bat, -l * .2),
+                width: l * bat + 1,
+                height: l * .9),
+            aile);
+        cv.drawOval(
+            Rect.fromCenter(
+                center: Offset(cote * l * .35 * bat, l * .35),
+                width: l * .7 * bat + 1,
+                height: l * .6),
+            aile);
+      }
+      cv.drawRRect(
+          RRect.fromRectAndRadius(
+              Rect.fromCenter(center: Offset.zero, width: 2.5, height: l),
+              const Radius.circular(2)),
+          Paint()..color = const Color(0xFF5A3A20));
+      cv.restore();
     }
     if (tSecousse > 0) {
       final f = tSecousse * 18;
@@ -1075,8 +1157,123 @@ class _AventureState extends State<Aventure>
     final k = ((t - m.debut) / m.duree).clamp(0.0, 1.0);
     final u = m.chute
         ? Curves.easeInQuad.transform(k)
-        : Curves.easeInOut.transform(k);
+        : Curves.easeOutBack.transform(k);
     return Offset.lerp(m.de, m.a, u)!;
+  }
+
+  // la vie d'un animal au repos : il respire, et chacun a ses habitudes
+  // (un saut, deux petits sauts, la tete penchee, un tortillement de joie).
+  // Renvoie la hauteur (en cases), l'angle et l'etirement.
+  (double, double, double, double) humeur(Piece q) {
+    if (!q.estAnimal || q.prison != sansPrison) return (0.0, 0.0, 1.0, 1.0);
+    final ph = q.id * 1.7;
+    var haut = 0.0, angle = 0.0;
+    var sy = 1.0 + .035 * sin(t * 2.6 + ph), sx = 1.0 - .02 * sin(t * 2.6 + ph);
+    final periode = 5.0 + q.id % 4;
+    final cycle = (t + q.id * .83) / periode;
+    final v = (cycle - cycle.floor()) * periode;
+    switch ((cycle.floor() + q.id) % 4) {
+      case 0:
+        if (v < .45) {
+          final k = sin(v / .45 * pi);
+          haut = k * .16;
+          sy += k * .08;
+          sx -= k * .05;
+        }
+      case 1:
+        if (v < .6) {
+          final k = sin(v / .3 * pi).abs();
+          haut = k * .09;
+          sy += k * .05;
+        }
+      case 2:
+        if (v < 1.3) angle = sin(v / 1.3 * pi) * .18 * (q.id.isEven ? 1 : -1);
+      default:
+        if (v < .8) {
+          final k = sin(v / .8 * pi);
+          angle = sin(v * 26) * .1 * k;
+          sx += .06 * k;
+          sy -= .04 * k;
+        }
+    }
+    return (haut, angle, sx, sy);
+  }
+
+  // la hauteur d'un saut de joie (en cases) : libere, ou voisin content
+  double envol(Piece q) {
+    var h = 0.0;
+    final sj = sauts[q.id];
+    if (sj != null && t - sj < .6) h = sin((t - sj) / .6 * pi) * .45;
+    final jo = joies[q.id];
+    if (jo != null && t > jo && t - jo < .38) {
+      h = max(h, sin((t - jo) / .38 * pi) * .2);
+    }
+    return h;
+  }
+
+  void dessinerAnimal(Canvas cv, int i, Piece q, (int, int)? ind) {
+    var o = versEcran(positionDe(q, i));
+    var (haut, angle, sx, sy) = humeur(q);
+    if (q.estSpecial) o -= Offset(0, sin(t * 3 + q.id * 1.7) * c * .05);
+    // l'animal suit un peu le doigt avant l'echange
+    if (i == depart && !occupe) o += tire;
+    // il saute de joie (libere de sa prison, ou content pour ses voisins)
+    o -= Offset(0, (haut + envol(q)) * c);
+    final sj = sauts[q.id];
+    if (sj != null && t - sj < .6) {
+      angle += sin((t - sj) * 18) * .15 * sin((t - sj) / .6 * pi);
+    }
+    // il s'ecrase en touchant le sol, puis rebondit un peu
+    final at = atterris[q.id];
+    if (at != null && t >= at && t < at + .3) {
+      final u = (t - at) / .3;
+      if (u < .35) {
+        final k = sin(u / .35 * pi);
+        sy -= .2 * k;
+        sx += .15 * k;
+      } else {
+        final k = sin((u - .35) / .65 * pi);
+        o -= Offset(0, k * c * .07);
+        sy += .05 * k;
+      }
+    }
+    // pendant l'echange il grossit, comme souleve
+    var gros = 1.0;
+    final m = mouv[q.id];
+    if (m != null && !m.chute && t >= m.debut) {
+      gros *= 1 + .14 * sin(((t - m.debut) / m.duree).clamp(0.0, 1.0) * pi);
+    }
+    // un obstacle ou une prison touche tremble
+    final ab = abimes[q.id];
+    if (ab != null && t - ab < .35) {
+      angle = sin((t - ab) * 40) * .12 * (1 - (t - ab) / .35);
+    }
+    // il apparait en grossissant
+    final ap = apparus[q.id];
+    if (ap != null && t - ap < .4) {
+      gros *= Curves.elasticOut.transform(((t - ap) / .4).clamp(0.0, 1.0));
+    }
+    final conseil = ind != null && (ind.$1 == i || ind.$2 == i);
+    if (choisi == i || conseil) {
+      // une lueur douce sous l'animal choisi ou conseille
+      cv.drawCircle(
+          o,
+          c * .55,
+          Paint()
+            ..shader = ui.Gradient.radial(o, c * .55, [
+              Color.fromRGBO(255, 236, 140, .55 + .25 * sin(t * 6)),
+              const Color(0x00FFEC8C)
+            ]));
+    }
+    if (choisi == i) {
+      gros *= 1.12 + .04 * sin(t * 8);
+      angle = sin(t * 10) * .06;
+    } else if (conseil) {
+      angle = sin(t * 14) * .12 * (sin(t * 3) > 0 ? 1 : 0);
+    }
+    // les pieds restent au sol quand il s'ecrase ou respire
+    if (q.estAnimal) o += Offset(0, (1 - sy) * c * .44);
+    dessinerPiece(cv, q, o, gros, sx, sy, angle);
   }
 
   void dessinerAnimaux(Canvas cv) {
@@ -1089,75 +1286,31 @@ class _AventureState extends State<Aventure>
     final ombre = Paint()
       ..color = const Color(0x40553010)
       ..maskFilter = MaskFilter.blur(BlurStyle.normal, c * .05);
+    // les ombres au sol : elles retrecissent quand l'animal saute
     for (var i = 0; i < w * niv.h; i++) {
       final q = g.p[i];
       if (q == null || q.estObstacle) continue;
       final sol = versEcran(positionDe(q, i));
-      var haut = 0.0;
-      final v = (t + q.id * .37) % 7.0;
-      if (q.estAnimal && q.prison == sansPrison && v < .45) haut = sin(v / .45 * pi);
-      final sj = sauts[q.id];
-      if (sj != null && t - sj < .6) haut = max(haut, sin((t - sj) / .6 * pi) * 1.5);
-      final l = c * .62 * (1 - haut * .25);
+      final (h, _, _, _) = humeur(q);
+      final l = c * .62 * (1 - min(.5, (h + envol(q)) * 1.4));
       cv.drawOval(
           Rect.fromCenter(center: sol + Offset(0, c * .36), width: l, height: l * .26),
           ombre);
     }
+    // ceux qui echangent leur place passent devant les autres
+    final devant = <(int, Piece)>[];
     for (var i = 0; i < w * niv.h; i++) {
       final q = g.p[i];
       if (q == null) continue;
-      var o = versEcran(positionDe(q, i));
-      var sx = 1.0, sy = 1.0, angle = 0.0;
-      final ph = q.id * 1.7;
-      if (q.estAnimal && q.prison == sansPrison) {
-        // il respire, et de temps en temps il sautille ou regarde autour
-        sy += .035 * sin(t * 2.6 + ph);
-        sx -= .02 * sin(t * 2.6 + ph);
-        final v = (t + q.id * .37) % 7.0;
-        if (v < .45) {
-          final kk = sin(v / .45 * pi);
-          o -= Offset(0, kk * c * .12);
-          sy += kk * .06;
-        } else if (v > 3.5 && v < 4.1) {
-          angle = sin((v - 3.5) / .6 * pi * 2) * .1;
-        }
-      } else if (q.estSpecial) {
-        // les bonus flottent
-        o -= Offset(0, sin(t * 3 + ph) * c * .05);
+      final m = mouv[q.id];
+      if (m != null && !m.chute && t >= m.debut) {
+        devant.add((i, q));
+        continue;
       }
-      // il saute de joie (libere de sa prison)
-      final sj = sauts[q.id];
-      if (sj != null && t - sj < .6) {
-        final kk = sin((t - sj) / .6 * pi);
-        o -= Offset(0, kk * c * .45);
-        angle += sin((t - sj) * 18) * .15 * kk;
-      }
-      // il s'ecrase un peu en arrivant
-      final at = atterris[q.id];
-      if (at != null && t >= at && t < at + .16) {
-        final kk = sin((t - at) / .16 * pi);
-        sy -= .16 * kk;
-        sx += .12 * kk;
-      }
-      // un obstacle ou une prison touche tremble
-      final ab = abimes[q.id];
-      if (ab != null && t - ab < .35) {
-        angle = sin((t - ab) * 40) * .12 * (1 - (t - ab) / .35);
-      }
-      // il apparait en grossissant
-      final ap = apparus[q.id];
-      var gros = 1.0;
-      if (ap != null && t - ap < .4) {
-        gros = Curves.elasticOut.transform(((t - ap) / .4).clamp(0.0, 1.0));
-      }
-      if (choisi == i) {
-        gros *= 1.12 + .04 * sin(t * 8);
-        angle = sin(t * 10) * .06;
-      }
-      if (ind != null && (ind.$1 == i || ind.$2 == i)) {
-        angle = sin(t * 14) * .12 * (sin(t * 3) > 0 ? 1 : 0);
-      }
-      dessinerPiece(cv, q, o, gros, sx, sy, angle);
+      dessinerAnimal(cv, i, q, ind);
+    }
+    for (final (i, q) in devant) {
+      dessinerAnimal(cv, i, q, ind);
     }
     cv.restore();
     // les obstacles se brisent ; les animaux liberes s'envolent
@@ -1192,7 +1345,22 @@ class _AventureState extends State<Aventure>
     }
   }
 
+  // un dessin rate ne doit jamais casser l'ecran
   void dessinerPiece(Canvas cv, Piece q, Offset o, double gros, double sx,
+      double sy, double angle,
+      {double alpha = 1}) {
+    final n = cv.getSaveCount();
+    try {
+      _dessinerPiece(cv, q, o, gros, sx, sy, angle, alpha: alpha);
+    } catch (e) {
+      debugPrint('piece : $e');
+    }
+    while (cv.getSaveCount() > n) {
+      cv.restore();
+    }
+  }
+
+  void _dessinerPiece(Canvas cv, Piece q, Offset o, double gros, double sx,
       double sy, double angle,
       {double alpha = 1}) {
     final taille = c * (q.estObstacle ? .96 : .92) * gros;
@@ -1208,7 +1376,7 @@ class _AventureState extends State<Aventure>
             ..shader = ui.Gradient.sweep(Offset.zero, const [
               Color(0xFFFF5A5A), Color(0xFFFFD84A), Color(0xFF6BE36B),
               Color(0xFF4AC6FF), Color(0xFFB36BFF), Color(0xFFFF5A5A)
-            ])
+            ], const [0, .2, .4, .6, .8, 1])
             ..maskFilter = MaskFilter.blur(BlurStyle.normal, taille * .08));
       cv.restore();
     } else if (q.estSpecial) {
@@ -1268,7 +1436,7 @@ class _AventureState extends State<Aventure>
         final b = 1 + .04 * sin(t * 3 + q.id);
         poserImage(cv, 'o_bulle', r.inflate(taille * .08 * b), alpha: .9 * alpha);
       case glace:
-        poserImage(cv, 'o_glace', r.inflate(taille * .02), alpha: .7 * alpha);
+        poserImage(cv, 'o_glace', r.inflate(taille * .02), alpha: .55 * alpha);
       case chaines:
         poserImage(cv, 'o_chaines', r.inflate(taille * .04), alpha: alpha);
       case cage:
@@ -1279,6 +1447,16 @@ class _AventureState extends State<Aventure>
   }
 
   void dessinerEffets(Canvas cv) {
+    for (final (o, debut, col) in anneaux) {
+      final k = ((t - debut) / .35).clamp(0.0, 1.0);
+      cv.drawCircle(
+          o,
+          c * (.25 + k * .45),
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = c * .1 * (1 - k)
+            ..color = Color.lerp(Colors.white, col, k)!.withOpacity(1 - k));
+    }
     for (final r in rayons) {
       final k = ((t - r.debut) / .45).clamp(0.0, 1.0);
       final a = 1 - k;
@@ -1467,14 +1645,25 @@ class _AventureState extends State<Aventure>
                   fait: g.collecte[k] >= niv.quantite)
           ],
         Objectif.prisonniers => [
-            puce('o_cage', '${g.prisonniersRestants}',
-                fait: g.prisonniersRestants == 0)
+            for (final k in const [bulle, glace, chaines, cage])
+              if (niv.prisons.contains(k))
+                puce(nomsPrisons[k], '${restants(k, false)}',
+                    fait: restants(k, false) == 0)
           ],
         Objectif.obstacles => [
-            puce('o_rochers', '${g.obstaclesRestants}',
-                fait: g.obstaclesRestants == 0)
+            for (var k = 0; k < 4; k++)
+              if (niv.obst.contains(k + 1))
+                puce(nomsObstacles[k], '${restants(k, true)}',
+                    fait: restants(k, true) == 0)
           ],
       };
+
+  // combien il reste de prisonniers (ou d'obstacles) de cette sorte
+  int restants(int k, bool obst) => g.p
+      .where((q) =>
+          q != null &&
+          (obst ? q.estObstacle && q.type == k : q.prison == k))
+      .length;
 
   Widget barreScore() {
     final maxi = niv.etoiles[2] * 1.1;
@@ -1751,9 +1940,13 @@ class _AventureState extends State<Aventure>
                     onPanStart: (d) {
                       depart = caseSous(d.localPosition);
                       debutDoigt = d.localPosition;
+                      tire = Offset.zero;
                     },
                     onPanUpdate: (d) => glisserDoigt(d.localPosition),
-                    onPanEnd: (_) => depart = null,
+                    onPanEnd: (_) {
+                      depart = null;
+                      tire = Offset.zero;
+                    },
                     child: CustomPaint(size: ecran, painter: _Peintre(this)),
                   ),
                 ),
