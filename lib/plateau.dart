@@ -17,9 +17,8 @@ const traces = [(1.95, 1.25), (1.1, 1.1), (1.9, 1.0), (1.5, 1.0), (2.0, .9)];
 
 const imagesJeu = [
   ...planches,
-  'o_ombre', 't_herbe', 't_sable', 'd3_grange', 'd3_arbre', 'd3_sapin',
-  'd3_buisson', 'd3_rocher', 'd3_fleur_b', 'd3_fleur_r', 'd3_fleur_j',
-  'd3_herbe', 'i2_bombe', 'd_foin', 'd_poussiere', 'feuille', 'i_etoile',
+  'o_ombre', 'ile_ferme', 'ile_verger', 'i2_bombe', 'd_foin', 'd_poussiere',
+  'feuille', 'i_etoile',
 ];
 
 // l'image du heros suit son evolution
@@ -31,51 +30,67 @@ String imageHeros(int n) => n < 60
             ? 'h_loup3'
             : 'h_loup4';
 
-// positions de tout ce qui est a l'ecran : la grange en haut, la piste de
-// sable tout autour, et le plateau en damier au milieu
+// une ile volante : son image (941 x 1672), la piste ou courent les animaux,
+// la porte de la maison, le champ du troupeau et les lanternes (en pixels
+// de l'image)
+class Ile {
+  final String image;
+  final Rect piste, zone;
+  final double rayon;
+  final Offset porte;
+  final List<Offset> lanternes;
+  const Ile(this.image, this.piste, this.rayon, this.porte, this.zone,
+      this.lanternes);
+}
+
+const iles = [
+  // la ferme : grange rouge, silo et moulin
+  Ile('ile_ferme', Rect.fromLTRB(120, 358, 845, 1355), 150, Offset(470, 282),
+      Rect.fromLTRB(205, 410, 778, 1285), [
+    Offset(137, 345), Offset(822, 345), Offset(77, 1235), Offset(881, 1230)
+  ]),
+  // le verger : maison aux oranges et chateau d'eau
+  Ile('ile_verger', Rect.fromLTRB(105, 352, 850, 1385), 160, Offset(500, 268),
+      Rect.fromLTRB(178, 402, 798, 1295), [
+    Offset(130, 342), Offset(829, 340), Offset(64, 768), Offset(898, 801),
+    Offset(64, 1234), Offset(886, 1236)
+  ]),
+];
+
+// 25 premiers niveaux a la ferme, puis le verger, et ainsi de suite
+Ile ileDe(int n) => iles[n <= 25 ? 0 : ((n - 26) ~/ 35 + 1) % iles.length];
+
+// positions de tout ce qui est a l'ecran : l'ile entiere, reduite pour
+// tenir dans l'ecran, et le troupeau adapte au champ du milieu
 class Geo {
   final Size taille;
   final int w, h;
-  late final double s, largeur, rayon;
-  late final Rect plateau, piste, dehors, dedans, grange, chemin;
-  late final Offset porte, milieu;
-  late final List<Offset> tour;
-  late final Path sol;
+  final Ile ile;
+  late final double k, s, rayon;
+  late final Offset decal, porte, milieu;
+  late final Rect plateau, piste, image, zone;
+  late final List<Offset> tour, lanternes;
 
-  Geo(this.taille, this.w, this.h) {
+  Geo(this.taille, this.w, this.h, this.ile) {
     final lw = taille.width, lh = taille.height;
-    const haut = 100.0, bas = 100.0, e = 1.53;
-    final gw = min(lw * .34, 190.0), gh = gw * 492 / 382;
-    // les animaux gardent une taille raisonnable sur les petits niveaux
-    s = min(
-        min((lw - 12) / (w + 2 * e), (lh - haut - bas - gh * .9) / (h + 2 * e + .6)),
-        lw / 9);
-    final contenu = gh * .9 + s * .6 + (h + 2 * e) * s;
-    final y0 = haut + max(0.0, (lh - haut - bas - contenu) / 2);
-    final cx = lw / 2;
-    plateau = Rect.fromLTWH(
-        cx - w * s / 2, y0 + gh * .9 + s * .6 + e * s, w * s, h * s);
-    milieu = plateau.center;
-    largeur = 1.35 * s;
-    final ecart = .18 * s;
-    dehors = plateau.inflate(ecart + largeur);
-    dedans = plateau.inflate(ecart);
-    rayon = largeur * 1.3;
-    piste = plateau.inflate(ecart + largeur / 2);
-    porte = Offset(cx, dehors.top - s * .6);
-    grange = Rect.fromLTWH(cx - gw / 2, porte.dy - gh * .97, gw, gh);
-    chemin = Rect.fromLTRB(
-        cx - largeur * .5, porte.dy - s * .2, cx + largeur * .5, dehors.top + largeur);
-    sol = Path.combine(
-        PathOperation.union,
-        Path()
-          ..addRRect(RRect.fromRectAndRadius(dehors, Radius.circular(rayon))),
-        Path()
-          ..addRRect(
-              RRect.fromRectAndRadius(chemin, Radius.circular(largeur * .3))));
+    // toute l'ile se voit : elle prend la largeur de l'ecran
+    k = min(lw / 941, (lh - 40) / 1672);
+    final iw = 941 * k, ih = 1672 * k;
+    decal = Offset((lw - iw) / 2, max(0.0, (lh - ih) * .42));
+    image = decal & Size(iw, ih);
+    Rect versEcran(Rect r) => Rect.fromLTRB(r.left * k + decal.dx,
+        r.top * k + decal.dy, r.right * k + decal.dx, r.bottom * k + decal.dy);
+    // le troupeau remplit le champ, sans jamais deborder
+    zone = versEcran(ile.zone);
+    s = min(min(zone.width / w, zone.height / h), lw / 8);
+    milieu = zone.center;
+    plateau = Rect.fromCenter(center: milieu, width: s * w, height: s * h);
+    piste = versEcran(ile.piste);
+    rayon = ile.rayon * k;
+    porte = ile.porte * k + decal;
+    lanternes = [for (final l in ile.lanternes) l * k + decal];
     final m = (Path()
-          ..addRRect(RRect.fromRectAndRadius(
-              piste, Radius.circular(rayon - largeur / 2))))
+          ..addRRect(RRect.fromRectAndRadius(piste, Radius.circular(rayon))))
         .computeMetrics()
         .first;
     tour = [
@@ -785,162 +800,113 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
     annoncer();
   }
   // ---------- dessin du decor (une seule fois) ----------
-  Paint texture(String nom, double taille) {
-    final im = art[nom]!;
-    final k = taille / im.width;
-    return Paint()
-      ..shader = ImageShader(im, TileMode.repeated, TileMode.repeated,
-          Matrix4.diagonal3Values(k, k, 1).storage,
-          filterQuality: FilterQuality.medium);
-  }
-
   ui.Picture dessinerFond(Geo g) {
     final enregistreur = ui.PictureRecorder();
     final c = Canvas(enregistreur);
-    final l = g.taille.width;
     final ecran = Offset.zero & g.taille;
-    // la prairie
-    c.drawRect(ecran, texture('t_herbe', l * .45));
-    // un peu de lumiere au centre, plus sombre sur les bords
+    // le ciel, des memes bleus que l'image
     c.drawRect(
         ecran,
         Paint()
-          ..shader = ui.Gradient.radial(g.milieu, g.taille.longestSide * .7, [
-            const Color(0x14FFF6C0),
-            const Color(0x00FFFFFF),
-            const Color(0x3A0B3D00)
-          ], [
-            0,
-            .55,
-            1
-          ]));
-    // le decor autour de la piste
-    dessinerDecor(c, g);
-    // l'ombre de la piste dans l'herbe
-    c.drawPath(
-        g.sol.shift(Offset(0, g.s * .1)),
-        Paint()
-          ..color = const Color(0x55245A08)
-          ..maskFilter = MaskFilter.blur(BlurStyle.normal, g.s * .22));
-    // la piste de sable et le chemin de la grange
-    c.drawPath(g.sol, texture('t_sable', l * .35));
-    c.drawPath(
-        g.sol,
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = g.s * .09
-          ..color = const Color(0x40A0622A));
-    // le plateau : un cadre de bois clair et un damier de sable
-    final cadre = RRect.fromRectAndRadius(g.dedans, Radius.circular(g.s * .45));
-    c.drawRRect(
-        cadre.shift(Offset(0, g.s * .06)),
-        Paint()
-          ..color = const Color(0x55A0622A)
-          ..maskFilter = MaskFilter.blur(BlurStyle.normal, g.s * .08));
-    c.drawRRect(cadre, Paint()..color = const Color(0xFFD9A35E));
-    c.drawRRect(
-        cadre,
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = g.s * .05
-          ..color = const Color(0x88FFF1CC));
-    c.drawRRect(
-        RRect.fromRectAndRadius(
-            g.plateau.inflate(g.s * .07), Radius.circular(g.s * .28)),
-        Paint()..color = const Color(0xFFEDC47A));
-    c.save();
-    c.clipRRect(RRect.fromRectAndRadius(g.plateau, Radius.circular(g.s * .22)));
-    final clair = Paint()..color = const Color(0xFFFAE3A9);
-    final fonce = Paint()..color = const Color(0xFFF0D08C);
-    for (var j = 0; j < niv.h; j++) {
-      for (var i = 0; i < niv.w; i++) {
-        c.drawRect(
-            Rect.fromLTWH(g.plateau.left + i * g.s, g.plateau.top + j * g.s,
-                g.s + .5, g.s + .5),
-            (i + j).isEven ? clair : fonce);
+          ..shader = ui.Gradient.linear(ecran.topCenter, ecran.bottomCenter,
+              const [Color(0xFF1D9EFC), Color(0xFF5DB4FB), Color(0xFF97C2FA)],
+              [0, .5, 1]));
+    // quelques nuages doux au-dessus et au-dessous de l'ile
+    final r = Random(7);
+    for (var i = 0; i < 9; i++) {
+      final haut = i.isEven;
+      final x = r.nextDouble() * g.taille.width;
+      final y = haut
+          ? g.image.top * r.nextDouble()
+          : g.image.bottom + (g.taille.height - g.image.bottom) * r.nextDouble();
+      final l = g.taille.width * (.18 + r.nextDouble() * .16);
+      for (var j = 0; j < 3; j++) {
+        c.drawOval(
+            Rect.fromCenter(
+                center: Offset(x + (j - 1) * l * .32, y - (j == 1 ? l * .12 : 0)),
+                width: l * (j == 1 ? .62 : .48),
+                height: l * (j == 1 ? .42 : .3)),
+            Paint()
+              ..color = const Color(0xE6FFFFFF)
+              ..maskFilter = MaskFilter.blur(BlurStyle.normal, l * .04));
       }
     }
-    // le haut du plateau est un peu dans l'ombre du cadre
+    // l'ile, avec des bords fondus dans le ciel
+    final im = g.image;
+    c.saveLayer(im, Paint());
+    poserImage(c, g.ile.image, im);
+    final fondu = Paint()..blendMode = BlendMode.dstIn;
     c.drawRect(
-        Rect.fromLTWH(g.plateau.left, g.plateau.top, g.plateau.width, g.s * .3),
-        Paint()
-          ..shader = ui.Gradient.linear(
-              g.plateau.topLeft,
-              g.plateau.topLeft + Offset(0, g.s * .3),
-              const [Color(0x40965A1E), Color(0x00965A1E)]));
+        im,
+        fondu
+          ..shader = ui.Gradient.linear(im.topCenter, im.bottomCenter, const [
+            Color(0x00000000),
+            Color(0xFF000000),
+            Color(0xFF000000),
+            Color(0x00000000)
+          ], [
+            0,
+            .025,
+            .975,
+            1
+          ]));
+    if (g.taille.width - im.width > 2) {
+      c.drawRect(
+          im,
+          Paint()
+            ..blendMode = BlendMode.dstIn
+            ..shader = ui.Gradient.linear(im.centerLeft, im.centerRight, const [
+              Color(0x00000000),
+              Color(0xFF000000),
+              Color(0xFF000000),
+              Color(0x00000000)
+            ], [
+              0,
+              .04,
+              .96,
+              1
+            ]));
+    }
     c.restore();
-    // la grange, le chemin entre sous la porte
-    poserImage(c, 'd3_grange', g.grange);
+    // le troupeau se tient sur un damier tres leger, aux bords fondus
+    final carre = g.plateau.inflate(g.s * .5);
+    c.saveLayer(carre.inflate(g.s), Paint());
+    c.drawRRect(RRect.fromRectAndRadius(carre, Radius.circular(g.s * .6)),
+        Paint()..color = const Color(0x1C6B3300));
+    for (var j = 0; j < niv.h; j++) {
+      for (var i = 0; i < niv.w; i++) {
+        if ((i + j).isOdd) continue;
+        c.drawRect(
+            Rect.fromLTWH(
+                g.plateau.left + i * g.s, g.plateau.top + j * g.s, g.s, g.s),
+            Paint()..color = const Color(0x24FFF2D0));
+      }
+    }
+    c.drawRRect(
+        RRect.fromRectAndRadius(carre.deflate(g.s * .2), Radius.circular(g.s * .6)),
+        Paint()
+          ..blendMode = BlendMode.dstIn
+          ..maskFilter = MaskFilter.blur(BlurStyle.normal, g.s * .3));
+    c.restore();
     for (final f in niv.foin) {
-      final im = art['d_foin']!;
+      final fi = art['d_foin']!;
       poserImage(
           c,
           'd_foin',
           Rect.fromCenter(
               center: g.centre(f) - Offset(0, g.s * .12),
               width: g.s * 1.2,
-              height: g.s * 1.2 * im.height / im.width));
+              height: g.s * 1.2 * fi.height / fi.width));
     }
     return enregistreur.endRecording();
-  }
-
-  // arbres, buissons, rochers, fleurs et touffes d'herbe dans la prairie,
-  // toujours places pareil pour un meme niveau
-  void dessinerDecor(Canvas c, Geo g) {
-    final r = Random(niveauActuel * 31 + 7);
-    final l = g.taille.width, ht = g.taille.height;
-    final interdit = [
-      g.dehors.inflate(4),
-      g.grange.inflate(6),
-      g.chemin.inflate(4),
-    ];
-    final poses = <(double, String, Rect)>[];
-    void semer(String nom, double largeur, int nombre) {
-      final im = art[nom]!;
-      for (var k = 0; k < nombre; k++) {
-        for (var essai = 0; essai < 25; essai++) {
-          final tw = largeur * (.85 + r.nextDouble() * .3);
-          final th = tw * im.height / im.width;
-          final x = r.nextDouble() * (l + tw) - tw / 2;
-          final y = 50 + r.nextDouble() * (ht - 20);
-          final rect = Rect.fromLTWH(x - tw / 2, y - th, tw, th);
-          final pied = Rect.fromLTWH(x - tw * .35, y - th * .35, tw * .7, th * .35);
-          if (interdit.any((z) => z.overlaps(pied))) continue;
-          if (poses.any((p) => p.$3.deflate(tw * .25).overlaps(rect.deflate(tw * .25)))) {
-            continue;
-          }
-          poses.add((y, nom, rect));
-          break;
-        }
-      }
-    }
-
-    semer('d3_arbre', l * .24, 5);
-    semer('d3_sapin', l * .16, 3);
-    semer('d3_buisson', l * .14, 6);
-    semer('d3_rocher', l * .08, 3);
-    for (final f in ['d3_fleur_b', 'd3_fleur_r', 'd3_fleur_j']) {
-      semer(f, l * .045, 6);
-    }
-    semer('d3_herbe', l * .05, 14);
-    poses.sort((a, b) => a.$1.compareTo(b.$1));
-    for (final (_, nom, rect) in poses) {
-      // une ombre douce au pied
-      c.drawOval(
-          Rect.fromCenter(
-              center: Offset(rect.center.dx + rect.width * .06, rect.bottom - rect.height * .06),
-              width: rect.width * .8,
-              height: rect.height * .22),
-          Paint()
-            ..color = const Color(0x33204A00)
-            ..maskFilter = MaskFilter.blur(BlurStyle.normal, rect.width * .05));
-      poserImage(c, nom, rect);
-    }
   }
 
   // ombres de nuages qui passent sur l'ile, et la porte qui brille
   void jardin(Canvas c, Geo g) {
     final l = g.taille.width, ht = g.taille.height;
+    // les ombres des nuages ne passent que sur l'ile
+    c.save();
+    c.clipRect(g.image);
     for (var i = 0; i < 2; i++) {
       final o = Offset((t * (11 + i * 6) + i * l * .9) % (l * 2) - l * .5,
           ht * (.22 + i * .42));
@@ -950,6 +916,21 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
           Paint()
             ..shader = ui.Gradient.radial(o, l * .42,
                 const [Color(0x1E082800), Color(0x00082800)]));
+    }
+    c.restore();
+    // les lanternes brillent doucement
+    for (var i = 0; i < g.lanternes.length; i++) {
+      final o = g.lanternes[i];
+      final rr = g.k * (48 + 6 * sin(t * 2.2 + i * 1.7));
+      c.drawCircle(
+          o,
+          rr,
+          Paint()
+            ..blendMode = BlendMode.plus
+            ..shader = ui.Gradient.radial(o, rr, [
+              Color.fromRGBO(255, 200, 90, .34 + .08 * sin(t * 3.1 + i)),
+              const Color(0x00FFC85A)
+            ]));
     }
     if (tGrange < .6) {
       final k = tGrange / .6;
@@ -1428,13 +1409,13 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFF6DBB45),
+      backgroundColor: const Color(0xFF1D9EFC),
       body: !pret
           ? const Center(child: CircularProgressIndicator())
           : LayoutBuilder(builder: (context, k) {
               final taille = Size(k.maxWidth, k.maxHeight);
               if (geo == null || geo!.taille != taille) {
-                geo = Geo(taille, niv.w, niv.h);
+                geo = Geo(taille, niv.w, niv.h, ileDe(niveauActuel));
                 fond = dessinerFond(geo!);
               }
               return Stack(children: [

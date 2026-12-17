@@ -183,10 +183,11 @@ Niveau fabriquer(int numero) {
   final rangHeros = avecHeros ? nombre * (35 + r.suivant(25)) ~/ 100 : -1;
   final chrono = avecHeros && numero >= 50 && sorte == tresDifficile;
 
-  // la forme du troupeau : un rectangle aux coins arrondis, bien rempli
+  // la forme du troupeau : un rectangle haut aux coins arrondis, bien rempli
+  // (comme le champ de l'ile)
   const remplissage = [.9, .92, .94, .95, .96];
   final aire = nombre * 1.7 / remplissage[sorte];
-  final ry = sqrt(aire * 1.3 / 3.86), rx = ry / 1.3;
+  final ry = sqrt(aire * 1.5 / 3.86), rx = ry / 1.5;
   double norme(int c) => pow(
       pow(((c % gw - gw / 2 + .5) / rx).abs(), 6) +
           pow(((c ~/ gw - gh / 2 + .5) / ry).abs(), 6),
