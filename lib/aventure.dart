@@ -11,27 +11,28 @@ import 'match.dart';
 final imagesAventure = [
   'b_loup',
   for (final n in nomsAnimaux) 'b_$n',
-  'f_ferme', 'f_verger', 'f_soir', 'u_verre', 'o_glace', 'o_buisson',
-  'o_caisse', 'o_chaines', 'u_etoile', 'u_piece', 'm_joie', 'm_pense',
-  'm_triste', 'm_surpris',
+  'f_nuit', 'f_aurore', 'o_glace', 'o_bulle', 'o_chaines', 'o_cage',
+  'o_buisson', 'o_rochers', 'o_caisse', 'o_rocher', 's_avion',
+  's_montgolfiere', 's_parachute', 'u_coeur', 'u_etoile', 'u_piece',
+  'm_joie', 'm_pense', 'm_triste', 'm_surpris',
 ];
 
 String imageAnimal(Piece q) {
-  if (q.estObstacle) return q.type == caisse ? 'o_caisse' : 'o_buisson';
+  if (q.estObstacle) return nomsObstacles[q.type];
   return q.special == loup ? 'b_loup' : 'b_${nomsAnimaux[q.type]}';
 }
 
 // les bonus, payes en pattes d'or
-enum Bonus { annuler, fusee, arcenciel, marteau }
+enum Bonus { annuler, parachute, avion, arcenciel }
 
-const prixBonus = [1, 2, 3, 1];
-const imagesBonus = ['u_annuler', 'u_fusee', 'u_arcenciel', 'u_marteau'];
-const nomsBonus = ['Annuler', 'Fusée', 'Arc-en-ciel', 'Coup de marteau'];
+const prixBonus = [1, 1, 2, 3];
+const imagesBonus = ['u_annuler', 'u_parachute', 'u_avion', 'u_arcenciel'];
+const nomsBonus = ['Annuler', 'Parachute', 'Avion', 'Arc-en-ciel'];
 const aideBonus = [
   'Annule ton dernier coup.',
-  'Touche un animal : sa ligne et sa colonne explosent.',
-  'Touche un animal : toute sa couleur disparaît.',
-  'Touche un animal ou un obstacle : il est cassé.',
+  'Touche un animal ou un obstacle : le parachute vient le chercher.',
+  'Touche une ligne : l\'avion emporte tous ses animaux.',
+  'Touche un animal : toute sa couleur s\'envole.',
 ];
 // combien de combinaisons pour gagner une patte d'or
 const combinaisonsParPatte = 15;
@@ -44,11 +45,23 @@ class Glisse {
   Glisse(this.de, this.a, this.debut, this.duree, this.chute);
 }
 
+// un animal libere qui s'envole (vers l'objectif s'il est recherche),
+// ou un obstacle qui se brise
 class Partant {
   final Piece q;
   final Offset o;
   final double debut;
-  Partant(this.q, this.o, this.debut);
+  final Offset? but;
+  final double derive;
+  Partant(this.q, this.o, this.debut, this.but, this.derive);
+}
+
+// le parachute vient chercher un animal
+class Parachutage {
+  final Offset o;
+  final Piece q;
+  final double debut;
+  Parachutage(this.o, this.q, this.debut);
 }
 
 class Etincelle {
@@ -113,7 +126,9 @@ class _AventureState extends State<Aventure>
   final apparus = <int, double>{};
   final atterris = <int, double>{};
   final abimes = <int, double>{};
+  final sauts = <int, double>{}; // un animal qui saute de joie
   final partants = <Partant>[];
+  final parachutes = <Parachutage>[];
   final etincelles = <Etincelle>[];
   final bulles = <Bulle>[];
   final rayons = <Rayon>[];
@@ -147,8 +162,8 @@ class _AventureState extends State<Aventure>
   void charger() {
     manche++;
     niv = fabriquerA(niveauActuel);
-    g = Grille(niv.w, niv.h, niv.forme, niv.glace, niv.couleurs,
-        niveauActuel * 131 + manche * 7, niv.obst);
+    g = Grille(niv.w, niv.h, niv.forme, niv.couleurs,
+        niveauActuel * 131 + manche * 7, niv.obst, niv.prisons);
     coups = niv.coups;
     avant = null;
     pattesVues = 0;
@@ -160,10 +175,11 @@ class _AventureState extends State<Aventure>
     bonusActif = null;
     indice = null;
     reaction = null;
-    for (final l in [mouv, apparus, atterris, abimes]) {
+    for (final l in [mouv, apparus, atterris, abimes, sauts]) {
       l.clear();
     }
     partants.clear();
+    parachutes.clear();
     etincelles.clear();
     bulles.clear();
     rayons.clear();
@@ -188,10 +204,12 @@ class _AventureState extends State<Aventure>
       e.vie -= dt;
       e.p += e.v * dt;
       e.angle += dt * 9;
-      e.v = e.v * (1 - 1.8 * dt) + Offset(0, e.forme == 0 ? 60 * dt : 380 * dt);
+      e.v = e.v * (1 - 1.8 * dt) +
+          Offset(0, e.forme == 0 ? 60 * dt : (e.forme == 3 ? -140 * dt : 380 * dt));
     }
     etincelles.removeWhere((e) => e.vie <= 0);
-    partants.removeWhere((p) => t - p.debut > .35);
+    partants.removeWhere((p) => t - p.debut > (p.q.estObstacle ? .35 : .9));
+    parachutes.removeWhere((p) => t - p.debut > 1.3);
     bulles.removeWhere((b) => t - b.debut > 1.1);
     rayons.removeWhere((r) => t - r.debut > .5);
     liberes.removeWhere((l) => t - l.debut > 1.0);
@@ -240,7 +258,7 @@ class _AventureState extends State<Aventure>
     if (!g.valide(a, b)) {
       // aller-retour : ca ne marche pas (ou il est enchaine)
       HapticFeedback.selectionClick();
-      if (qa.estObstacle || qa.chaine) {
+      if (!qa.libre) {
         abimes[qa.id] = t;
       } else {
         glisser(qa, caseG(a), caseG(b), .13);
@@ -262,10 +280,17 @@ class _AventureState extends State<Aventure>
     await pause(.17);
     final combo = g.estCombo(a, b);
     g.echanger(a, b);
-    final e = combo ? g.combo(a, b) : g.etape(1, [a, b]);
+    Effacement? e;
     if (combo) {
+      e = g.combo(a, b);
       tSecousse = .25;
       reagir('m_surpris', 'Quel combo !');
+    } else if (qa.estSpecial || qb.estSpecial) {
+      // le bonus deplace part ; le Loup choisit la couleur de son voisin
+      final ici = qa.estSpecial ? b : a, autre = qa.estSpecial ? qb : qa;
+      e = g.activer(ici, autre.estAnimal ? autre.type : null);
+    } else {
+      e = g.etape(1, [a, b]);
     }
     await cascade(e);
     occupe = false;
@@ -278,6 +303,22 @@ class _AventureState extends State<Aventure>
   }
 
   // les effacements en chaine, puis le melange s'il n'y a plus de coup
+  // toucher un bonus du plateau le fait partir (cela coute un coup)
+  Future<void> activer(int i) async {
+    if (occupe || fini) return;
+    occupe = true;
+    choisi = null;
+    indice = null;
+    HapticFeedback.mediumImpact();
+    avant = g.copie();
+    coupsAvant = coups;
+    setState(() => coups--);
+    await cascade(g.activer(i));
+    occupe = false;
+    dernierCoup = t;
+    verifierFin();
+  }
+
   Future<void> cascade(Effacement? e) async {
     var chaine = 1;
     while (e != null) {
@@ -315,7 +356,9 @@ class _AventureState extends State<Aventure>
 
   Color couleurDe(Piece q) {
     if (q.estObstacle) {
-      return q.type == caisse ? const Color(0xFFC98A3E) : const Color(0xFF6BD13A);
+      return const [
+        Color(0xFF6BD13A), Color(0xFFA9AFBD), Color(0xFFC98A3E), Color(0xFF8E95A6)
+      ][q.type];
     }
     return q.special == loup ? Colors.white : Color(couleursAnimaux[q.type]);
   }
@@ -335,9 +378,15 @@ class _AventureState extends State<Aventure>
     for (final (i, q) in e.partis) {
       final o = centre(i);
       somme += o;
-      partants.add(Partant(q, o, t));
-      eclats(o, 2, couleurDe(q), 0, 140);
-      eclats(o, 1, Colors.white, 1, 160);
+      // un animal recherche vole vers l'objectif, les autres vers le ciel
+      final vise = niv.objectif == Objectif.animaux &&
+          q.estAnimal &&
+          niv.cibles.contains(q.type);
+      partants.add(Partant(q, o, t + hasard.nextDouble() * .08,
+          vise ? Offset(ecran.width * .46, 60) : null,
+          (hasard.nextDouble() - .5) * 2));
+      eclats(o, 1, couleurDe(q), 0, 120);
+      if (hasard.nextDouble() < .35) eclats(o, 1, Colors.white, 3, 90);
     }
     for (final (i, sp, cibles) in e.effets) {
       final col = sp == loup ? Colors.white : const Color(0xFFFFF4C2);
@@ -348,8 +397,24 @@ class _AventureState extends State<Aventure>
     for (final (_, q) in e.crees) {
       apparus[q.id] = t;
     }
-    for (final i in e.glaceCassee) {
-      eclats(centre(i), 6, const Color(0xFFCFF3FF), 2, 170);
+    for (final i in e.prisonsAbimees) {
+      final q = g.p[i];
+      if (q != null) abimes[q.id] = t;
+      eclats(centre(i), 4, const Color(0xFFC98A3E), 2, 150);
+    }
+    for (final (i, ancienne) in e.liberes) {
+      // la prison se brise, l'animal saute de joie
+      final o = centre(i);
+      final col = switch (ancienne.prison) {
+        bulle => const Color(0xFFE6F6FF),
+        glace => const Color(0xFFCFF3FF),
+        chaines => const Color(0xFFFFC21A),
+        _ => const Color(0xFFC98A3E),
+      };
+      eclats(o, 9, col, 2, 200);
+      eclats(o, 2, Colors.pinkAccent, 3, 120);
+      final q = g.p[i];
+      if (q != null) sauts[q.id] = t;
     }
     for (final i in e.abimes) {
       final q = g.p[i];
@@ -359,16 +424,15 @@ class _AventureState extends State<Aventure>
     for (final (i, q) in e.casses) {
       final o = centre(i);
       if (q.estObstacle) {
-        partants.add(Partant(q, o, t));
+        partants.add(Partant(q, o, t, null, 0));
         eclats(o, 9, couleurDe(q), 2, 200);
       } else {
         // la chaine se brise
         eclats(o, 8, const Color(0xFFFFC21A), 2, 190);
       }
     }
-    for (final i in e.liberes) {
-      liberes.add(Libere(
-          niv.couleurs[hasard.nextInt(niv.couleurs.length)], centre(i), t));
+    if (e.liberes.isNotEmpty && niv.objectif == Objectif.prisonniers) {
+      reagir('m_joie', e.liberes.length > 1 ? 'Ils sont libres !' : 'Libéré !');
     }
     if (e.partis.isNotEmpty && e.points > 0) {
       bulles.add(Bulle(somme / e.partis.length.toDouble(), '+${e.points}', t,
@@ -453,28 +517,38 @@ class _AventureState extends State<Aventure>
     sauver();
     HapticFeedback.heavyImpact();
     tSecousse = .22;
-    final x = i % niv.w, y = i ~/ niv.w;
+    final y = i ~/ niv.w;
     switch (b) {
-      case Bonus.marteau:
+      case Bonus.parachute:
+        // le parachute descend, attrape et remonte
+        parachutes.add(Parachutage(centre(i), q, t));
+        await pause(.45);
         if (q.estObstacle) q.vie = 1;
-        await cascade(g.effacer([i], const {}, 1));
-      case Bonus.fusee:
+        if (q.prison != sansPrison) {
+          // le prisonnier est emporte avec sa prison
+          q.prison = sansPrison;
+          q.pv = 0;
+          g.libres++;
+        }
+        final e = g.effacer([i], const {}, 1);
+        // il est parti avec le parachute, pas en s'envolant
+        e.partis.removeWhere((x) => x.$2.id == q.id);
+        e.casses.removeWhere((x) => x.$2.id == q.id);
+        await cascade(e);
+      case Bonus.avion:
         rayons.add(Rayon(rayeH, centre(i), const [], t, Colors.white));
-        rayons.add(Rayon(rayeV, centre(i), const [], t, Colors.white));
-        await cascade(g.effacer([
-          for (var k = 0; k < niv.w; k++) y * niv.w + k,
-          for (var k = 0; k < niv.h; k++) k * niv.w + x,
-        ], const {}, 1));
+        await cascade(g.effacer(
+            [for (var k = 0; k < niv.w; k++) y * niv.w + k], const {}, 1));
       case Bonus.arcenciel:
-        if (q.estObstacle || q.special == loup) {
+        if (!q.estAnimal) {
           await cascade(g.effacer([i], const {}, 1));
         } else {
           final cibles = [
             for (var k = 0; k < niv.w * niv.h; k++)
               if (g.typ(k) == q.type) k
           ];
-          rayons.add(Rayon(loup, centre(i), [for (final d in cibles) centre(d)],
-              t, Colors.white));
+          rayons.add(Rayon(loup, centre(i),
+              [for (final d in cibles) centre(d)], t, Colors.white));
           await cascade(g.effacer(cibles, const {}, 1));
         }
       case Bonus.annuler:
@@ -487,10 +561,9 @@ class _AventureState extends State<Aventure>
 
   // ---------- objectifs et fin ----------
   bool objectifAtteint() => switch (niv.objectif) {
-        Objectif.score => g.score >= niv.quantite,
-        Objectif.collecte =>
+        Objectif.animaux =>
           niv.cibles.every((k) => g.collecte[k] >= niv.quantite),
-        Objectif.glace => g.glace.every((x) => x == 0),
+        Objectif.prisonniers => g.prisonniersRestants == 0,
         Objectif.obstacles => g.obstaclesRestants == 0,
       };
 
@@ -502,16 +575,10 @@ class _AventureState extends State<Aventure>
 
   void verifierFin() {
     if (fini) return;
-    // le niveau "score" se joue jusqu'au dernier coup
-    final atteint = objectifAtteint();
-    if (atteint && (niv.objectif != Objectif.score || coups <= 0)) {
+    if (objectifAtteint()) {
       victoire();
     } else if (coups <= 0) {
-      if (atteint) {
-        victoire();
-      } else {
-        defaite();
-      }
+      defaite();
     }
   }
 
@@ -523,21 +590,21 @@ class _AventureState extends State<Aventure>
         t, 52, const Color(0xFFFFE14A)));
     reagir('m_joie', 'On a réussi !');
     await pause(1.0);
-    // le hurlement final : chaque coup restant lance un animal raye
+    // la fete finale : chaque coup restant devient un avion qui decolle
     var n = 0;
     while (coups > 0 && mounted && m == manche) {
       setState(() => coups--);
       if (n < 12) {
         final libres = [
           for (var i = 0; i < niv.w * niv.h; i++)
-            if (g.p[i] != null && g.p[i]!.special == aucun && !g.p[i]!.chaine) i
+            if (g.p[i] != null && g.p[i]!.estAnimal && g.p[i]!.libre) i
         ];
         if (libres.isNotEmpty) {
           final i = libres[hasard.nextInt(libres.length)];
           g.p[i]!.special = hasard.nextBool() ? rayeH : rayeV;
           apparus[g.p[i]!.id] = t;
           await pause(.15);
-          await cascade(g.effacer([i], const {}, 1));
+          await cascade(g.activer(i));
         }
       } else {
         await pause(.05);
@@ -581,7 +648,7 @@ class _AventureState extends State<Aventure>
         ),
         Text('${g.score} points', style: styleBrun(24)),
         if (g.libres > 0)
-          Text('${g.libres} bébés libérés de la glace', style: styleBrun(14)),
+          Text('${g.libres} prisonniers libérés', style: styleBrun(14)),
         if (cadeau > 0) ...[
           const SizedBox(height: 4),
           Row(mainAxisSize: MainAxisSize.min, children: [
@@ -643,13 +710,12 @@ class _AventureState extends State<Aventure>
   }
 
   String texteObjectif() => switch (niv.objectif) {
-        Objectif.score => 'Fais ${niv.quantite} points en ${niv.coups} coups.',
-        Objectif.collecte =>
-          'Ramasse ${niv.quantite} × ${niv.cibles.map((k) => nomsAnimaux[k]).join(' et ')} en ${niv.coups} coups.',
-        Objectif.glace =>
-          'Brise toute la glace et libère les bébés en ${niv.coups} coups.',
+        Objectif.animaux =>
+          'Libère ${niv.quantite} ${niv.cibles.map((k) => nomsPluriel[k]).join(', ')} en ${niv.coups} coups.',
+        Objectif.prisonniers =>
+          'Libère les ${niv.quantite} animaux prisonniers (bulles, glace, chaînes, cages) en ${niv.coups} coups.',
         Objectif.obstacles =>
-          'Casse les ${niv.quantite} obstacles (buissons, caisses, chaînes) en ${niv.coups} coups.',
+          'Dégage les ${niv.quantite} obstacles en ${niv.coups} coups : aligne des animaux juste à côté.',
       };
 
   Future<void> presenter() async {
@@ -658,10 +724,15 @@ class _AventureState extends State<Aventure>
     await pause(.7);
     if (!mounted || m != manche) return;
     final images = switch (niv.objectif) {
-      Objectif.collecte => [for (final k in niv.cibles) 'b_${nomsAnimaux[k]}'],
-      Objectif.glace => ['o_glace'],
-      Objectif.obstacles => ['o_buisson', 'o_caisse', 'o_chaines'],
-      Objectif.score => ['u_etoile'],
+      Objectif.animaux => [for (final k in niv.cibles) 'b_${nomsAnimaux[k]}'],
+      Objectif.prisonniers => {
+          for (var c = 0; c < niv.w * niv.h; c++)
+            if (niv.prisons[c] > 0) nomsPrisons[niv.prisons[c]]
+        }.toList(),
+      Objectif.obstacles => {
+          for (var c = 0; c < niv.w * niv.h; c++)
+            if (niv.obst[c] > 0) nomsObstacles[niv.obst[c] - 1]
+        }.toList(),
     };
     await fenetre(
       'Niveau $niveauActuel',
@@ -695,7 +766,7 @@ class _AventureState extends State<Aventure>
         Text('Tu as $pattes pattes d\'or.', style: styleBrun(18)),
         const SizedBox(height: 6),
         Text(
-            'Chaque combinaison (animal spécial, combo, cascade) remplit la jauge. '
+            'Chaque combinaison (avion, montgolfière, Loup Blanc, combo, cascade) remplit la jauge. '
             '$combinaisonsParPatte combinaisons = 1 patte d\'or. '
             'Chaque niveau réussi pour la première fois en donne aussi.',
             textAlign: TextAlign.center,
@@ -832,8 +903,11 @@ class _AventureState extends State<Aventure>
       return;
     }
     final ch = choisi;
+    final q = g.p[i];
     if (ch != null && g.voisines(ch, i)) {
       jouer(ch, i);
+    } else if (q != null && q.estSpecial && q.libre) {
+      activer(i);
     } else {
       setState(() => choisi = ch == i ? null : i);
       HapticFeedback.selectionClick();
@@ -890,12 +964,11 @@ class _AventureState extends State<Aventure>
     tp.paint(cv, p - Offset(tp.width / 2, tp.height / 2));
   }
 
-  String get fond => const ['f_ferme', 'f_verger', 'f_soir'][
-      (niveauActuel - 1) ~/ 15 % 3];
+  // un fond simple et sombre : les animaux ressortent
+  String get fond => (niveauActuel - 1) ~/ 10 % 2 == 0 ? 'f_nuit' : 'f_aurore';
 
   void peindre(Canvas cv, Size taille) {
     if (!pret) return;
-    // le decor de la ferme, net, qui remplit l'ecran
     final im = art[fond]!;
     final k = max(taille.width / im.width, taille.height / im.height);
     poserImage(
@@ -905,6 +978,19 @@ class _AventureState extends State<Aventure>
             center: taille.center(Offset.zero),
             width: im.width * k,
             height: im.height * k));
+    // des lucioles qui flottent doucement
+    for (var n = 0; n < 14; n++) {
+      final u = (t * (.02 + n % 5 * .006) + n * .137) % 1;
+      final o = Offset(
+          taille.width * ((n * .618) % 1) + sin(t * .7 + n) * 18,
+          taille.height * (1 - u));
+      cv.drawCircle(
+          o,
+          2 + (n % 3),
+          Paint()
+            ..color = Color.fromRGBO(170, 230, 255, .25 + .25 * sin(t * 2 + n).abs())
+            ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3));
+    }
     if (tSecousse > 0) {
       final f = tSecousse * 18;
       cv.translate(
@@ -922,41 +1008,37 @@ class _AventureState extends State<Aventure>
     for (var i = 0; i < w * niv.h; i++) {
       if (!niv.forme[i]) continue;
       cadre.addRRect(RRect.fromRectAndRadius(
-          Rect.fromCenter(center: centre(i), width: c * 1.16, height: c * 1.16),
+          Rect.fromCenter(center: centre(i), width: c * 1.14, height: c * 1.14),
           Radius.circular(c * .3)));
     }
-    // un cadre bleu lumineux autour du plateau
+    // une lueur douce autour du plateau
     cv.drawPath(
-        cadre.shift(Offset(0, c * .1)),
+        cadre,
         Paint()
-          ..color = const Color(0x66000000)
-          ..maskFilter = MaskFilter.blur(BlurStyle.normal, c * .2));
-    cv.drawPath(cadre, Paint()..color = const Color(0xFF2B7BE0));
+          ..color = const Color(0x5560C8FF)
+          ..maskFilter = MaskFilter.blur(BlurStyle.normal, c * .35));
+    cv.drawPath(cadre, Paint()..color = const Color(0xE60B1230));
     cv.drawPath(
         cadre,
         Paint()
           ..style = PaintingStyle.stroke
-          ..strokeWidth = c * .07
-          ..color = const Color(0xFFBFE6FF));
+          ..strokeWidth = c * .05
+          ..color = const Color(0x8899D8FF));
+    // des cases sombres et simples, en damier tres leger
+    final a = Paint()..color = const Color(0xFF1A2452);
+    final b = Paint()..color = const Color(0xFF212C61);
+    final reflet = Paint()..color = const Color(0x14FFFFFF);
     for (var i = 0; i < w * niv.h; i++) {
       if (!niv.forme[i]) continue;
-      final r = Rect.fromCenter(center: centre(i), width: c * .98, height: c * .98);
-      // une case de verre
-      poserImage(cv, 'u_verre', r,
-          alpha: ((i % w) + (i ~/ w)).isEven ? .95 : .8);
-      final gl = g.glace[i];
-      if (gl > 0) {
-        // la glace : epaisse avec 2 couches, fissuree avec 1
-        poserImage(cv, 'o_glace', r.deflate(c * .02), alpha: gl == 2 ? 1 : .75);
-        if (gl == 2) {
-          cv.drawRRect(
-              RRect.fromRectAndRadius(r.deflate(c * .06), Radius.circular(c * .16)),
-              Paint()
-                ..style = PaintingStyle.stroke
-                ..strokeWidth = c * .06
-                ..color = const Color(0xCCFFFFFF));
-        }
-      }
+      final r = Rect.fromCenter(center: centre(i), width: c * .94, height: c * .94);
+      cv.drawRRect(RRect.fromRectAndRadius(r, Radius.circular(c * .2)),
+          ((i % w) + (i ~/ w)).isEven ? a : b);
+      cv.drawRRect(
+          RRect.fromRectAndRadius(
+              Rect.fromLTWH(r.left + c * .06, r.top + c * .05, r.width - c * .12,
+                  r.height * .35),
+              Radius.circular(c * .15)),
+          reflet);
     }
   }
 
@@ -981,13 +1063,31 @@ class _AventureState extends State<Aventure>
     for (var i = 0; i < w * niv.h; i++) {
       final q = g.p[i];
       if (q == null) continue;
-      final o = versEcran(positionDe(q, i));
+      var o = versEcran(positionDe(q, i));
       var sx = 1.0, sy = 1.0, angle = 0.0;
-      if (!q.estObstacle) {
-        // il respire
-        final ph = q.id * 1.7;
-        sy += .03 * sin(t * 2.6 + ph);
-        sx -= .015 * sin(t * 2.6 + ph);
+      final ph = q.id * 1.7;
+      if (q.estAnimal && q.prison == sansPrison) {
+        // il respire, et de temps en temps il sautille ou regarde autour
+        sy += .035 * sin(t * 2.6 + ph);
+        sx -= .02 * sin(t * 2.6 + ph);
+        final v = (t + q.id * .37) % 7.0;
+        if (v < .45) {
+          final kk = sin(v / .45 * pi);
+          o -= Offset(0, kk * c * .12);
+          sy += kk * .06;
+        } else if (v > 3.5 && v < 4.1) {
+          angle = sin((v - 3.5) / .6 * pi * 2) * .1;
+        }
+      } else if (q.estSpecial) {
+        // les bonus flottent
+        o -= Offset(0, sin(t * 3 + ph) * c * .05);
+      }
+      // il saute de joie (libere de sa prison)
+      final sj = sauts[q.id];
+      if (sj != null && t - sj < .6) {
+        final kk = sin((t - sj) / .6 * pi);
+        o -= Offset(0, kk * c * .45);
+        angle += sin((t - sj) * 18) * .15 * kk;
       }
       // il s'ecrase un peu en arrivant
       final at = atterris[q.id];
@@ -996,7 +1096,7 @@ class _AventureState extends State<Aventure>
         sy -= .16 * kk;
         sx += .12 * kk;
       }
-      // un obstacle touche tremble
+      // un obstacle ou une prison touche tremble
       final ab = abimes[q.id];
       if (ab != null && t - ab < .35) {
         angle = sin((t - ab) * 40) * .12 * (1 - (t - ab) / .35);
@@ -1017,12 +1117,35 @@ class _AventureState extends State<Aventure>
       dessinerPiece(cv, q, o, gros, sx, sy, angle);
     }
     cv.restore();
-    // ceux qui s'en vont : ils gonflent puis disparaissent
+    // les obstacles se brisent ; les animaux liberes s'envolent
     for (final p in partants) {
-      final k = ((t - p.debut) / .3).clamp(0.0, 1.0);
-      final gros = k < .35 ? 1 + k / .35 * .25 : 1.25 * (1 - (k - .35) / .65);
-      if (gros <= 0) continue;
-      dessinerPiece(cv, p.q, p.o, gros, 1, 1, 0, alpha: 1 - k * .6);
+      if (t < p.debut) {
+        dessinerPiece(cv, p.q, p.o, 1, 1, 1, 0);
+        continue;
+      }
+      if (p.q.estObstacle) {
+        final k = ((t - p.debut) / .3).clamp(0.0, 1.0);
+        final gros = k < .35 ? 1 + k / .35 * .2 : 1.2 * (1 - (k - .35) / .65);
+        if (gros > 0) dessinerPiece(cv, p.q, p.o, gros, 1, 1, 0, alpha: 1 - k * .6);
+        continue;
+      }
+      final k = ((t - p.debut) / .85).clamp(0.0, 1.0);
+      // un petit saut de joie, puis l'envol
+      final saut = sin((k / .25).clamp(0.0, 1.0) * pi) * c * .35;
+      final vol = ((k - .2) / .8).clamp(0.0, 1.0);
+      final but = p.but;
+      Offset o;
+      if (but != null) {
+        o = Offset.lerp(p.o, but, Curves.easeInCubic.transform(vol))! -
+            Offset(0, saut + sin(vol * pi) * c * 1.5);
+      } else {
+        o = p.o +
+            Offset(p.derive * c * 1.5 * vol,
+                -saut - Curves.easeInQuad.transform(vol) * ecran.height * .8);
+      }
+      final gros = (1 + sin(k * pi) * .25) * (but != null ? 1 - vol * .45 : 1);
+      dessinerPiece(cv, p.q, o, gros, 1, 1, p.derive * vol * 1.2,
+          alpha: but != null ? 1 : 1 - vol * vol);
     }
   }
 
@@ -1030,7 +1153,6 @@ class _AventureState extends State<Aventure>
       double sy, double angle,
       {double alpha = 1}) {
     final taille = c * (q.estObstacle ? .96 : .92) * gros;
-    // les speciaux brillent
     if (q.special == loup) {
       // un arc-en-ciel qui tourne autour du Loup Blanc
       cv.save();
@@ -1046,70 +1168,69 @@ class _AventureState extends State<Aventure>
             ])
             ..maskFilter = MaskFilter.blur(BlurStyle.normal, taille * .08));
       cv.restore();
-    } else if (q.special == bombe) {
-      cv.drawCircle(
-          o,
-          taille * (.5 + .04 * sin(t * 6)),
-          Paint()
-            ..shader = ui.Gradient.radial(o, taille * .55,
-                const [Color(0xCCFFE066), Color(0x00FFB300)]));
     } else if (q.estSpecial) {
+      // une lueur douce sous l'avion et la montgolfiere
       cv.drawCircle(
           o,
-          taille * .5,
+          taille * .55,
           Paint()
-            ..shader = ui.Gradient.radial(o, taille * .55, [
-              couleurDe(q).withOpacity(.75),
-              couleurDe(q).withOpacity(0)
-            ]));
+            ..shader = ui.Gradient.radial(o, taille * .6,
+                const [Color(0x99FFF1A8), Color(0x00FFF1A8)]));
     }
     cv.save();
     cv.translate(o.dx, o.dy);
     cv.rotate(angle);
     cv.scale(sx, sy);
     final r = Rect.fromCenter(center: Offset.zero, width: taille, height: taille);
-    poserImage(cv, imageAnimal(q), r, alpha: alpha);
-    if (q.estObstacle && q.type == caisse && q.vie == 1) {
-      // la caisse est fendue
+    switch (q.special) {
+      case rayeH:
+      case rayeV:
+        // l'avion, tourne dans le sens de son vol
+        if (q.special == rayeV) cv.rotate(-pi / 2);
+        cv.rotate(sin(t * 4 + q.id) * .06);
+        poserImage(cv, 's_avion',
+            Rect.fromCenter(center: Offset.zero, width: taille * 1.05, height: taille * .52),
+            alpha: alpha);
+      case bombe:
+        cv.rotate(sin(t * 2 + q.id) * .08);
+        poserImage(cv, 's_montgolfiere',
+            Rect.fromCenter(center: Offset.zero, width: taille * .72, height: taille * .95),
+            alpha: alpha);
+      default:
+        poserImage(cv, imageAnimal(q), r, alpha: alpha);
+    }
+    if (q.estObstacle && q.vie < vieObstacles[q.type]) {
+      // l'obstacle est fendu
       final f = Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = taille * .04
+        ..strokeWidth = taille * .045
         ..strokeCap = StrokeCap.round
-        ..color = Color.fromRGBO(60, 25, 5, .8 * alpha);
-      cv.drawPath(
-          Path()
-            ..moveTo(-taille * .3, -taille * .35)
-            ..lineTo(-taille * .05, -taille * .05)
-            ..lineTo(-taille * .15, taille * .12)
-            ..lineTo(taille * .2, taille * .38),
-          f);
-    }
-    if (q.chaine) {
-      poserImage(cv, 'o_chaines', r.inflate(taille * .04), alpha: alpha);
-    }
-    if (q.special == rayeH || q.special == rayeV) {
-      // des bandes de lumiere qui defilent
-      cv.save();
-      if (q.special == rayeV) cv.rotate(pi / 2);
-      cv.clipRRect(RRect.fromRectAndRadius(
-          Rect.fromCenter(
-              center: Offset.zero, width: taille * .9, height: taille * .9),
-          Radius.circular(taille * .3)));
-      final dec = (t * .6 % 1) * taille * .3;
-      for (var k = -3; k <= 3; k++) {
-        cv.drawRect(
-            Rect.fromLTWH(-taille, k * taille * .3 + dec - taille * .05,
-                taille * 2, taille * .1),
-            Paint()..color = Color.fromRGBO(255, 255, 255, .45 * alpha));
+        ..color = Color.fromRGBO(50, 25, 10, .8 * alpha);
+      final chemin = Path()
+        ..moveTo(-taille * .3, -taille * .35)
+        ..lineTo(-taille * .05, -taille * .05)
+        ..lineTo(-taille * .15, taille * .12)
+        ..lineTo(taille * .2, taille * .38);
+      if (q.vie == 1 && vieObstacles[q.type] == 3) {
+        chemin
+          ..moveTo(taille * .32, -taille * .3)
+          ..lineTo(taille * .08, -taille * .02)
+          ..lineTo(taille * .3, taille * .1);
       }
-      cv.restore();
+      cv.drawPath(chemin, f);
     }
-    if (q.special == bombe) {
-      for (var k = 0; k < 5; k++) {
-        final a = t * 2.4 + k * pi * 2 / 5;
-        cv.drawCircle(Offset(cos(a), sin(a)) * taille * .48, taille * .05,
-            Paint()..color = Color.fromRGBO(255, 236, 140, alpha));
-      }
+    // la prison, par-dessus l'animal
+    switch (q.prison) {
+      case bulle:
+        final b = 1 + .04 * sin(t * 3 + q.id);
+        poserImage(cv, 'o_bulle', r.inflate(taille * .08 * b), alpha: .9 * alpha);
+      case glace:
+        poserImage(cv, 'o_glace', r.inflate(taille * .02), alpha: .7 * alpha);
+      case chaines:
+        poserImage(cv, 'o_chaines', r.inflate(taille * .04), alpha: alpha);
+      case cage:
+        poserImage(cv, 'o_cage', r.inflate(taille * .06),
+            alpha: (q.pv == 1 ? .75 : 1) * alpha);
     }
     cv.restore();
   }
@@ -1118,27 +1239,80 @@ class _AventureState extends State<Aventure>
     for (final r in rayons) {
       final k = ((t - r.debut) / .45).clamp(0.0, 1.0);
       final a = 1 - k;
-      final p = Paint()
-        ..color = r.c.withOpacity(.85 * a)
-        ..strokeCap = StrokeCap.round
-        ..maskFilter = MaskFilter.blur(BlurStyle.normal, c * .12);
       switch (r.sorte) {
         case rayeH:
-          p.strokeWidth = c * (.5 + k * .4);
-          cv.drawLine(Offset(ox, r.o.dy), Offset(ox + niv.w * c, r.o.dy), p);
         case rayeV:
-          p.strokeWidth = c * (.5 + k * .4);
-          cv.drawLine(Offset(r.o.dx, oy), Offset(r.o.dx, oy + niv.h * c), p);
+          // l'avion traverse la ligne et laisse une trainee
+          final horizontal = r.sorte == rayeH;
+          final debut = horizontal ? Offset(ox - c, r.o.dy) : Offset(r.o.dx, oy + niv.h * c + c);
+          final fin = horizontal ? Offset(ox + niv.w * c + c, r.o.dy) : Offset(r.o.dx, oy - c);
+          final p = Offset.lerp(debut, fin, Curves.easeInOut.transform(k))!;
+          cv.drawLine(
+              debut,
+              p,
+              Paint()
+                ..color = Color.fromRGBO(255, 255, 255, .5 * a)
+                ..strokeWidth = c * .25
+                ..strokeCap = StrokeCap.round
+                ..maskFilter = MaskFilter.blur(BlurStyle.normal, c * .15));
+          cv.save();
+          cv.translate(p.dx, p.dy);
+          if (!horizontal) cv.rotate(-pi / 2);
+          poserImage(cv, 's_avion',
+              Rect.fromCenter(center: Offset.zero, width: c * 1.3, height: c * .65));
+          cv.restore();
         case bombe:
-          p
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = c * .35 * a;
-          cv.drawCircle(r.o, c * (.5 + k * 2.2), p);
+          // la montgolfiere monte, avec une onde douce
+          cv.drawCircle(
+              r.o,
+              c * (.5 + k * 1.8),
+              Paint()
+                ..style = PaintingStyle.stroke
+                ..strokeWidth = c * .25 * a
+                ..color = Color.fromRGBO(255, 241, 168, .7 * a)
+                ..maskFilter = MaskFilter.blur(BlurStyle.normal, c * .1));
+          poserImage(
+              cv,
+              's_montgolfiere',
+              Rect.fromCenter(
+                  center: r.o - Offset(0, k * c * 3),
+                  width: c * .9,
+                  height: c * 1.2),
+              alpha: a);
         case loup:
-          p.strokeWidth = c * .14;
+          final p = Paint()
+            ..color = r.c.withOpacity(.85 * a)
+            ..strokeCap = StrokeCap.round
+            ..strokeWidth = c * .12
+            ..maskFilter = MaskFilter.blur(BlurStyle.normal, c * .1);
           for (final o in r.cibles) {
             cv.drawLine(r.o, Offset.lerp(r.o, o, min(1.0, k * 2.5))!, p);
           }
+          // le hurlement : des cercles qui s'agrandissent
+          for (var n = 0; n < 3; n++) {
+            final kk = (k * 1.5 - n * .2).clamp(0.0, 1.0);
+            cv.drawCircle(
+                r.o,
+                c * (.5 + kk * 3),
+                Paint()
+                  ..style = PaintingStyle.stroke
+                  ..strokeWidth = 3
+                  ..color = Color.fromRGBO(255, 255, 255, .6 * (1 - kk)));
+          }
+      }
+    }
+    // le parachute descend, attrape l'animal, puis remonte avec lui
+    for (final p in parachutes) {
+      final k = ((t - p.debut) / 1.3).clamp(0.0, 1.0);
+      final descente = Curves.easeOutBack.transform((k / .35).clamp(0.0, 1.0));
+      final montee = Curves.easeInQuad.transform(((k - .35) / .65).clamp(0.0, 1.0));
+      final hautP = p.o.dy - c * 1.1;
+      final yP = -c * 2 + (hautP + c * 2) * descente - montee * (hautP + c * 3);
+      final x = p.o.dx + sin(t * 3) * c * .1;
+      poserImage(cv, 's_parachute',
+          Rect.fromCenter(center: Offset(x, yP), width: c * 1.3, height: c * 1.25));
+      if (k > .3) {
+        dessinerPiece(cv, p.q, Offset(x, yP + c * 1.05), .9, 1, 1, sin(t * 4) * .1);
       }
     }
     for (final e in etincelles) {
@@ -1162,20 +1336,15 @@ class _AventureState extends State<Aventure>
                   Radius.circular(e.taille * .3)),
               Paint()..color = e.c.withOpacity(a));
           cv.restore();
+        case 3:
+          // un petit coeur qui monte
+          poserImage(cv, 'u_coeur',
+              Rect.fromCircle(center: e.p, radius: e.taille * 1.6),
+              alpha: a);
         default:
           cv.drawCircle(e.p, e.taille * (.5 + a * .5),
               Paint()..color = e.c.withOpacity(a));
       }
-    }
-    // les bebes liberes s'envolent vers l'objectif
-    for (final l in liberes) {
-      final k = ((t - l.debut) / 1.0).clamp(0.0, 1.0);
-      final but = Offset(ecran.width / 2, 70);
-      final o = Offset.lerp(l.de, but, Curves.easeInCubic.transform(k))! -
-          Offset(0, sin(k * pi) * c * 2);
-      final s = c * (.7 + sin(k * pi) * .5) * (1 - k * .5);
-      poserImage(cv, 'b_${nomsAnimaux[l.type]}',
-          Rect.fromCenter(center: o, width: s, height: s));
     }
     for (final b in bulles) {
       final k = (t - b.debut) / 1.1;
@@ -1244,21 +1413,18 @@ class _AventureState extends State<Aventure>
       );
 
   List<Widget> puces() => switch (niv.objectif) {
-        Objectif.score => [
-            puce('u_etoile', '${niv.quantite}', fait: g.score >= niv.quantite)
-          ],
-        Objectif.collecte => [
+        Objectif.animaux => [
             for (final k in niv.cibles)
               puce('b_${nomsAnimaux[k]}',
                   '${max(0, niv.quantite - g.collecte[k])}',
                   fait: g.collecte[k] >= niv.quantite)
           ],
-        Objectif.glace => [
-            puce('o_glace', '${g.glace.fold<int>(0, (a, b) => a + b)}',
-                fait: g.glace.every((x) => x == 0))
+        Objectif.prisonniers => [
+            puce('o_cage', '${g.prisonniersRestants}',
+                fait: g.prisonniersRestants == 0)
           ],
         Objectif.obstacles => [
-            puce('o_caisse', '${g.obstaclesRestants}',
+            puce('o_rochers', '${g.obstaclesRestants}',
                 fait: g.obstaclesRestants == 0)
           ],
       };

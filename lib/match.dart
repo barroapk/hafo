@@ -1,77 +1,90 @@
 // Skyhowl Aventure : le moteur du jeu (sans dessin).
-// On echange deux animaux voisins pour en aligner 3 ou plus. Les alignements
-// de 4 et 5 creent des animaux speciaux, et la glace retient des bebes animaux
-// prisonniers. Les chiffres des niveaux sont calibres avec un joueur simule.
+// On echange deux animaux voisins pour en aligner 3 ou plus : ils sont
+// liberes et s'envolent. Les alignements de 4, en L et de 5 font apparaitre
+// des bonus sur le plateau (avion, montgolfiere, Loup Blanc). Les chiffres
+// des niveaux sont calibres avec un joueur simule.
 import 'dart:math';
 
-// les 9 animaux de couleur (le Loup Blanc est l'animal special le plus fort)
+// les 9 animaux de couleur
 const nomsAnimaux = [
   'cochon', 'poussin', 'grenouille', 'renard', 'pingouin', 'hibou', 'ours',
   'coccinelle', 'axolotl'
 ];
-// la couleur de chaque animal (etincelles, rayons)
+const nomsPluriel = [
+  'cochons', 'poussins', 'grenouilles', 'renards', 'pingouins', 'hiboux',
+  'oursons', 'coccinelles', 'axolotls'
+];
+// la couleur de chaque animal (etincelles)
 const couleursAnimaux = [
   0xFFFF8FB8, 0xFFFFD43B, 0xFF7ED957, 0xFFFF8A2B, 0xFF3D8BFF, 0xFFB06BFF,
   0xFFB5733B, 0xFFFF3B3B, 0xFF45D9F0
 ];
 
-// les animaux speciaux
-const aucun = 0, rayeH = 1, rayeV = 2, bombe = 3, loup = 4;
-// les obstacles : un buisson (1 coup) ou une caisse (2 coups). Ils tombent
-// comme les animaux, et cassent quand un alignement se fait a cote.
-const obstacle = 5;
-const buisson = 0, caisse = 1;
+// les bonus du plateau : avion (ligne ou colonne), montgolfiere (3 x 3),
+// Loup Blanc (toute une couleur). Puis les obstacles.
+const aucun = 0, rayeH = 1, rayeV = 2, bombe = 3, loup = 4, obstacle = 5;
+// obstacles (type) et leurs points de vie
+const buisson = 0, rochers = 1, caisse = 2, rocher = 3;
+const vieObstacles = [1, 1, 2, 3];
+const nomsObstacles = ['o_buisson', 'o_rochers', 'o_caisse', 'o_rocher'];
+// prisons autour d'un animal, et leurs points de vie
+const sansPrison = 0, bulle = 1, glace = 2, chaines = 3, cage = 4;
+const viePrisons = [0, 1, 1, 1, 2];
+const nomsPrisons = ['', 'o_bulle', 'o_glace', 'o_chaines', 'o_cage'];
 
 class Piece {
   final int id;
   int type, special;
-  bool chaine = false; // enchaine : on ne peut pas le deplacer
+  int prison = sansPrison, pv = 0; // la prison et sa solidite
   int vie = 0; // pour les obstacles
   Piece(this.id, this.type, this.special);
   Piece copie() => Piece(id, type, special)
-    ..chaine = chaine
+    ..prison = prison
+    ..pv = pv
     ..vie = vie;
   bool get estSpecial => special >= rayeH && special <= loup;
   bool get estObstacle => special == obstacle;
+  bool get estAnimal => special == aucun;
+  // un animal libre de bouger
+  bool get libre => !estObstacle && prison == sansPrison;
 }
 
 // ce qui se passe pendant un effacement (pour l'animation)
 class Effacement {
-  final partis = <(int, Piece)>[]; // case, animal qui s'en va
-  final crees = <(int, Piece)>[]; // case, animal special qui apparait
-  final glaceCassee = <int>[];
-  final liberes = <int>[]; // bebes liberes de la glace
+  final partis = <(int, Piece)>[]; // case, animal libere (ou bonus utilise)
+  final crees = <(int, Piece)>[]; // case, bonus qui apparait
+  final effets = <(int, int, List<int>)>[]; // case, bonus declenche, cases
+  final liberes = <(int, Piece)>[]; // prisonniers liberes
+  final prisonsAbimees = <int>[];
   final abimes = <int>[]; // obstacles touches mais pas encore casses
-  final casses = <(int, Piece)>[]; // obstacles et chaines casses
-  final effets = <(int, int, List<int>)>[]; // case, special, cases visees
+  final casses = <(int, Piece)>[]; // obstacles casses
   int points = 0, chaine = 1;
 }
 
 // une chute : l'animal, la ligne d'ou il part (negative = il arrive du ciel)
 class Chute {
-  final mouvements = <(Piece, int, int)>[]; // animal, ligne de depart, case
+  final mouvements = <(Piece, int, int)>[];
 }
 
 class Grille {
   final int w, h;
   final List<bool> forme;
-  final List<int> glace;
   final List<int> couleurs;
   final Random r;
   late final List<Piece?> p;
   int score = 0, libres = 0, combinaisons = 0, prochain = 0, cassees = 0;
   final collecte = List<int>.filled(9, 0);
 
-  // obst : 0 rien, 1 buisson, 2 caisse, 3 animal enchaine
-  Grille(this.w, this.h, this.forme, List<int> glace0, this.couleurs, int graine,
-      [List<int>? obst])
-      : glace = List<int>.of(glace0),
-        r = Random(graine) {
+  // obst : 0 rien, 1 a 4 = obstacle (buisson, rochers, caisse, rocher)
+  // prisons : 0 rien, 1 a 4 = prison (bulle, glace, chaines, cage)
+  Grille(this.w, this.h, this.forme, this.couleurs, int graine,
+      List<int> obst, List<int> prisons)
+      : r = Random(graine) {
     p = List<Piece?>.filled(w * h, null);
     for (var c = 0; c < w * h; c++) {
-      if (!forme[c] || obst == null) continue;
-      if (obst[c] == 1 || obst[c] == 2) {
-        p[c] = Piece(prochain++, obst[c] - 1, obstacle)..vie = obst[c];
+      if (forme[c] && obst[c] > 0) {
+        p[c] = Piece(prochain++, obst[c] - 1, obstacle)
+          ..vie = vieObstacles[obst[c] - 1];
       }
     }
     for (var c = 0; c < w * h; c++) {
@@ -80,11 +93,11 @@ class Grille {
         p[c] = nouvelle();
       } while (aligneA(c));
     }
-    if (obst != null) {
-      for (var c = 0; c < w * h; c++) {
-        if (obst[c] == 3 && p[c] != null && !p[c]!.estObstacle) {
-          p[c]!.chaine = true;
-        }
+    for (var c = 0; c < w * h; c++) {
+      final q = p[c];
+      if (prisons[c] > 0 && q != null && q.estAnimal) {
+        q.prison = prisons[c];
+        q.pv = viePrisons[prisons[c]];
       }
     }
     if (trouverCoup() == null) melanger();
@@ -95,7 +108,6 @@ class Grille {
       : w = o.w,
         h = o.h,
         forme = o.forme,
-        glace = List<int>.of(o.glace),
         couleurs = o.couleurs,
         r = o.r {
     p = [for (final q in o.p) q?.copie()];
@@ -110,15 +122,17 @@ class Grille {
   }
   Grille copie() => Grille._copie(this);
 
-  int get obstaclesRestants =>
-      p.where((q) => q != null && (q.estObstacle || q.chaine)).length;
+  int get obstaclesRestants => p.where((q) => q != null && q.estObstacle).length;
+  int get prisonniersRestants =>
+      p.where((q) => q != null && q.prison != sansPrison).length;
 
   Piece nouvelle([int special = aucun]) =>
       Piece(prochain++, couleurs[r.nextInt(couleurs.length)], special);
 
+  // la couleur d'un animal qui peut s'aligner (null pour un bonus, un obstacle)
   int? typ(int c) {
     final q = p[c];
-    return q == null || q.special == loup || q.estObstacle ? null : q.type;
+    return q == null || !q.estAnimal ? null : q.type;
   }
 
   bool aligneA(int c) {
@@ -154,20 +168,18 @@ class Grille {
     p[b] = q;
   }
 
+  // deux bonus echanges ensemble
   bool estCombo(int a, int b) {
     final pa = p[a], pb = p[b];
-    if (pa == null || pb == null) return false;
-    return pa.special == loup ||
-        pb.special == loup ||
-        (pa.estSpecial && pb.estSpecial);
+    return pa != null && pb != null && pa.estSpecial && pb.estSpecial;
   }
 
   bool valide(int a, int b) {
     if (!forme[a] || !forme[b] || !voisines(a, b)) return false;
     final pa = p[a], pb = p[b];
-    if (pa == null || pb == null) return false;
-    if (pa.estObstacle || pb.estObstacle || pa.chaine || pb.chaine) return false;
-    if (estCombo(a, b)) return true;
+    if (pa == null || pb == null || !pa.libre || !pb.libre) return false;
+    // un bonus deplace se declenche toujours
+    if (pa.estSpecial || pb.estSpecial) return true;
     echanger(a, b);
     final ok = aligneA(a) || aligneA(b);
     echanger(a, b);
@@ -184,11 +196,11 @@ class Grille {
     return null;
   }
 
-  // on remue tous les animaux simples, sans alignement, avec un coup possible
+  // on remue les animaux libres, sans alignement, avec un coup possible
   void melanger() {
     final cs = [
       for (var c = 0; c < w * h; c++)
-        if (forme[c] && p[c] != null && p[c]!.special == aucun && !p[c]!.chaine) c
+        if (p[c] != null && p[c]!.estAnimal && p[c]!.libre) c
     ];
     for (var essai = 0; essai < 60; essai++) {
       final ts = [for (final c in cs) p[c]!.type]..shuffle(r);
@@ -204,8 +216,24 @@ class Grille {
     }
   }
 
+  // la couleur la plus nombreuse (le Loup Blanc la choisit)
+  int? couleurCommune() {
+    final n = <int, int>{};
+    for (final q in p) {
+      if (q != null && q.estAnimal) n[q.type] = (n[q.type] ?? 0) + 1;
+    }
+    int? meilleur;
+    var m = 0;
+    n.forEach((t, k) {
+      if (k > m) {
+        m = k;
+        meilleur = t;
+      }
+    });
+    return meilleur;
+  }
+
   // ---------- les alignements ----------
-  // des lignes de 3 ou plus, reunies quand elles se touchent (L, T, croix)
   List<List<(int, bool, List<int>)>> groupes() {
     final lignes = <(int, bool, List<int>)>[];
     for (var y = 0; y < h; y++) {
@@ -257,7 +285,7 @@ class Grille {
     return res.values.toList();
   }
 
-  // les cases touchees par un animal special
+  // les cases touchees par un bonus
   List<int> effet(int c, Piece q, [int? cible]) {
     final x = c % w, y = c ~/ w;
     switch (q.special) {
@@ -271,87 +299,74 @@ class Grille {
             for (var i = max(0, x - 1); i < min(w, x + 2); i++) j * w + i
         ];
       case loup:
-        var t = cible;
-        if (t == null) {
-          final ts = [
-            for (final e in p)
-              if (e != null && e.special != loup && !e.estObstacle) e.type
-          ];
-          if (ts.isEmpty) return [];
-          t = ts[r.nextInt(ts.length)];
-        }
+        final t = cible ?? couleurCommune();
+        if (t == null) return [];
         return [
           for (var d = 0; d < w * h; d++)
-            if (p[d] != null &&
-                p[d]!.special != loup &&
-                !p[d]!.estObstacle &&
-                p[d]!.type == t)
-              d
+            if (p[d] != null && p[d]!.estAnimal && p[d]!.type == t) d
         ];
     }
     return [];
   }
 
-  // efface des cases ; les speciaux touches se declenchent en chaine
+  // libere des cases ; les bonus touches se declenchent en chaine.
+  // Les prisons et les obstacles s'abiment au lieu de partir d'un coup.
   Effacement effacer(Iterable<int> depart, Map<int, Piece> crees, int chaine,
-      [Effacement? e]) {
+      {Effacement? e, int? cibleLoup}) {
     final res = e ?? Effacement();
     res.chaine = chaine;
     final file = List<int>.of(depart);
     final vus = <int>{};
     final touches = <int>{};
+    final frappes = <int>{};
     var n = 0;
+    var cible = cibleLoup;
     while (file.isNotEmpty) {
       final c = file.removeLast();
       if (c < 0 || c >= w * h || !forme[c] || !vus.add(c)) continue;
       final q = p[c];
-      if (q != null && q.estObstacle) {
-        // un obstacle n'est jamais efface d'un coup : il est touche
+      if (q == null) continue;
+      if (q.estObstacle) {
         touches.add(c);
         continue;
       }
-      if (q != null) {
-        n++;
-        if (q.chaine) {
-          cassees++;
-          res.casses.add((c, q));
-        }
-        if (q.special != loup) collecte[q.type]++;
-        p[c] = null;
-        res.partis.add((c, q));
-        final x = c % w, y = c ~/ w;
-        if (x > 0) touches.add(c - 1);
-        if (x + 1 < w) touches.add(c + 1);
-        if (y > 0) touches.add(c - w);
-        if (y + 1 < h) touches.add(c + w);
-        if (q.estSpecial) {
-          final cibles = effet(c, q);
-          res.effets.add((c, q.special, cibles));
-          file.addAll(cibles);
-        }
+      if (q.prison != sansPrison) {
+        // la prison prend le coup, l'animal reste
+        if (frappes.add(c)) frapperPrison(c, q, res);
+        continue;
       }
-      if (glace[c] > 0) {
-        glace[c]--;
-        res.points += 40;
-        res.glaceCassee.add(c);
-        if (glace[c] == 0) {
-          libres++;
-          res.liberes.add(c);
-        }
+      n++;
+      if (q.estAnimal) collecte[q.type]++;
+      p[c] = null;
+      res.partis.add((c, q));
+      final x = c % w, y = c ~/ w;
+      if (x > 0) touches.add(c - 1);
+      if (x + 1 < w) touches.add(c + 1);
+      if (y > 0) touches.add(c - w);
+      if (y + 1 < h) touches.add(c + w);
+      if (q.estSpecial) {
+        final cases = effet(c, q, q.special == loup ? cible : null);
+        if (q.special == loup) cible = null;
+        res.effets.add((c, q.special, cases));
+        file.addAll(cases);
       }
     }
-    // les obstacles touches s'abiment, une fois par etape
+    // a cote d'un alignement : les obstacles et les bulles s'abiment
     for (final d in touches) {
       final q = p[d];
-      if (q == null || !q.estObstacle) continue;
-      q.vie--;
-      if (q.vie <= 0) {
-        p[d] = null;
-        cassees++;
-        res.points += 100;
-        res.casses.add((d, q));
-      } else {
-        res.abimes.add(d);
+      if (q == null) continue;
+      if (q.estObstacle) {
+        q.vie--;
+        if (q.vie <= 0) {
+          p[d] = null;
+          cassees++;
+          res.points += 100;
+          res.casses.add((d, q));
+        } else {
+          res.abimes.add(d);
+        }
+      } else if (q.prison == bulle && frappes.add(d)) {
+        frapperPrison(d, q, res);
       }
     }
     res.points += n * 20 * chaine;
@@ -366,7 +381,20 @@ class Grille {
     return res;
   }
 
-  // une etape : tous les alignements du moment disparaissent
+  void frapperPrison(int c, Piece q, Effacement res) {
+    q.pv--;
+    if (q.pv <= 0) {
+      final ancienne = q.copie();
+      q.prison = sansPrison;
+      libres++;
+      res.points += 100;
+      res.liberes.add((c, ancienne));
+    } else {
+      res.prisonsAbimees.add(c);
+    }
+  }
+
+  // une etape : tous les alignements du moment sont liberes
   Effacement? etape(int chaine, [List<int>? echange]) {
     final gs = groupes();
     if (gs.isEmpty) return null;
@@ -398,7 +426,7 @@ class Grille {
       int? pos;
       if (echange != null) {
         for (final c in echange) {
-          if (cases.contains(c)) pos = c;
+          if (cases.contains(c) && p[c]?.prison == sansPrison) pos = c;
         }
       }
       if (pos == null) {
@@ -406,14 +434,25 @@ class Grille {
         for (final l in g) {
           if (l.$3.length > longue.length) longue = l.$3;
         }
-        pos = longue[longue.length ~/ 2];
+        // jamais sur un prisonnier : il reste a sa place
+        for (final c in [longue[longue.length ~/ 2], ...longue]) {
+          if (p[c]?.prison == sansPrison) {
+            pos = c;
+            break;
+          }
+        }
       }
-      crees[pos] = Piece(prochain++, t, sp);
+      if (pos != null) crees[pos] = Piece(prochain++, t, sp);
     }
     return effacer(depart, crees, chaine);
   }
 
-  // l'echange de deux speciaux (ou du Loup Blanc avec un animal)
+  // un bonus deplace (ou touche) se declenche ; le Loup vise la couleur
+  // de l'animal avec lequel il a ete echange
+  Effacement activer(int c, [int? couleur]) =>
+      effacer([c], const {}, 1, cibleLoup: couleur);
+
+  // l'echange de deux bonus
   Effacement combo(int a, int b) {
     final pa = p[a]!, pb = p[b]!;
     final e = Effacement();
@@ -425,27 +464,27 @@ class Grille {
     } else if (pa.special == loup || pb.special == loup) {
       final l = pa.special == loup ? a : b, o = pa.special == loup ? b : a;
       final po = p[o]!;
-      final cases = effet(l, p[l]!, po.type);
+      final t = couleurCommune();
+      final cases = <int>[
+        for (var d = 0; d < w * h; d++)
+          if (t != null && p[d] != null && p[d]!.estAnimal && p[d]!.libre &&
+              p[d]!.type == t)
+            d
+      ];
       e.effets.add((l, loup, cases));
-      // le loup part tout seul : il ne vise que la couleur choisie
       e.partis.add((l, p[l]!));
       p[l] = null;
-      if (po.special == aucun) {
-        depart = cases;
-      } else {
-        // tous les animaux de cette couleur deviennent speciaux et explosent
-        for (final c in cases) {
-          p[c]!.special = po.special == bombe
-              ? bombe
-              : (r.nextBool() ? rayeH : rayeV);
-        }
-        depart = cases;
+      // tous les animaux de cette couleur deviennent des bonus et partent
+      for (final c in cases) {
+        p[c]!.special =
+            po.special == bombe ? bombe : (r.nextBool() ? rayeH : rayeV);
       }
+      depart = [...cases, o];
     } else {
       final x = b % w, y = b ~/ w;
       final sa = pa.special, sb = pb.special;
-      final raye = sa == rayeH || sa == rayeV || sb == rayeH || sb == rayeV;
-      if ((sa == bombe || sb == bombe) && raye) {
+      final avion = sa == rayeH || sa == rayeV || sb == rayeH || sb == rayeV;
+      if ((sa == bombe || sb == bombe) && avion) {
         // une grande croix de 3 lignes et 3 colonnes
         depart = [
           for (var j = 0; j < h; j++)
@@ -463,12 +502,14 @@ class Grille {
           for (var j = 0; j < h; j++) j * w + x
         ];
       }
-      e.effets.add((b, sa == bombe || sb == bombe ? bombe : rayeH, depart));
+      final ballon = sa == bombe || sb == bombe;
+      e.effets.add((b, ballon ? bombe : rayeH, depart));
+      if (!ballon) e.effets.add((b, rayeV, const []));
       pa.special = aucun;
       pb.special = aucun;
       depart = [...depart, a, b];
     }
-    return effacer(depart, const {}, 1, e);
+    return effacer(depart, const {}, 1, e: e);
   }
 
   // les animaux tombent, et de nouveaux arrivent du ciel
@@ -504,31 +545,29 @@ class Grille {
 }
 
 // ---------- les niveaux ----------
-enum Objectif { score, collecte, glace, obstacles }
+enum Objectif { animaux, prisonniers, obstacles }
 
 class NiveauA {
-  final int numero, sorte, coups, w, h, quantite;
-  final List<int> couleurs, cibles, glace, etoiles, obst;
+  final int numero, sorte, coups, w, h, quantite, bonusCoup;
+  final List<int> couleurs, cibles, etoiles, obst, prisons;
   final List<bool> forme;
   final Objectif objectif;
-  final int bonusCoup; // points par coup restant a la fin
   const NiveauA(this.numero, this.sorte, this.coups, this.w, this.h,
-      this.couleurs, this.forme, this.glace, this.objectif, this.cibles,
-      this.quantite, this.etoiles, this.bonusCoup, this.obst);
+      this.couleurs, this.forme, this.obst, this.prisons, this.objectif,
+      this.cibles, this.quantite, this.etoiles, this.bonusCoup);
 }
 
 // 0 tres facile, 1 facile, 2 normal, 3 difficile, 4 tres difficile
 int sorteA(int n) {
   const debut = [
-    0, 0, 0, 1, 0, 1, 2, 1, 1, 3, 1, 2, 1, 2, 3, 1, 2, 1, 2, 4 //
+    0, 0, 0, 0, 1, 1, 2, 1, 1, 3, 1, 2, 1, 2, 3, 1, 2, 1, 2, 4 //
   ];
   if (n <= 20) return debut[n - 1];
   const motif = [1, 2, 1, 3, 1, 2, 2, 1, 3, 4];
   return motif[(n - 1) % 10];
 }
 
-// les formes du plateau (9 colonnes, 10 lignes) : chaque colonne est d'un
-// seul morceau, pour que les animaux tombent bien
+// les formes du plateau (9 colonnes, 10 lignes), avec ou sans trous
 List<bool> formeDe(int k, int w, int h) {
   bool dedans(int x, int y) {
     final dx = (x - (w - 1) / 2).abs(), dy = (y - (h - 1) / 2).abs();
@@ -551,27 +590,74 @@ List<bool> formeDe(int k, int w, int h) {
         return y >= top && y <= bas;
       case 7: // tonneau
         return dx <= 2.6 || (y >= 1 && y <= h - 2);
+      case 8: // anneau : un trou au milieu
+        return !(dx <= 1 && dy <= 1);
+      case 9: // deux fenetres
+        return !((x == 2 || x == 6) && (y == 3 || y == 6));
+      case 10: // deux iles, separees par un ruisseau
+        return !(x == 4 && y >= 2 && y <= h - 3);
+      case 11: // escalier
+        return y >= (x < 4 ? 3 - x : 0) && y <= h - 1 - (x > 4 ? x - 5 : 0);
+      case 12: // sablier
+        return dx <= 4 - min(3.0, (4.5 - dy) * .9).floor() || dy >= 3.5;
+      case 13: // papillon
+        return !(dx <= .5 && (y <= 1 || y >= h - 2)) && !(dx >= 3.5 && dy <= .5);
     }
     return true;
   }
 
-  return [
-    for (var c = 0; c < w * h; c++) dedans(c % w, c ~/ w)
-  ];
+  return [for (var c = 0; c < w * h; c++) dedans(c % w, c ~/ w)];
+}
+
+// des motifs symetriques pour placer obstacles et prisons
+List<int> placer(Random r, List<bool> forme, int w, int h, int voulu,
+    {int lignesMax = 99}) {
+  final motif = r.nextInt(8);
+  bool bon(int x, int y) {
+    final dx = (x - 4).abs(), dy = (y - 4.5).abs();
+    return switch (motif) {
+      0 => y >= 1 && y <= 3, // une bande
+      1 => x == 0 || x == w - 1 || y == 0 || y == h - 1, // le cadre
+      2 => x == 4 || y == 4 || y == 5, // une croix
+      3 => (x - y).abs() <= 0 || (x + y - 8).abs() <= 0, // un X
+      4 => (x + y).isEven && y <= 5, // un damier
+      5 => dx >= 3 && dy >= 2.5, // les coins
+      6 => dx <= 1.5 && dy <= 2, // le centre
+      _ => x == 1 || x == 4 || x == 7, // des colonnes
+    };
+  }
+
+  final gauche = [
+    for (var c = 0; c < w * h; c++)
+      if (forme[c] && c % w <= w ~/ 2 && c ~/ w < lignesMax && bon(c % w, c ~/ w)) c
+  ]..shuffle(r);
+  final res = <int>[];
+  for (final c in gauche) {
+    if (res.length >= voulu) break;
+    res.add(c);
+    final miroir = (c ~/ w) * w + (w - 1 - c % w);
+    if (miroir != c && forme[miroir] && res.length < voulu) res.add(miroir);
+  }
+  return res;
 }
 
 NiveauA fabriquerA(int n) {
   const w = 9, h = 10;
   final r = Random(n * 7919 + 31);
   final sorte = sorteA(n);
-  // nombre de couleurs : 5 = cascades faciles, 7 = tres dur
-  var nc = n <= 6
+  final objectif = n <= 2
+      ? Objectif.animaux
+      : n == 3
+          ? Objectif.prisonniers
+          : n == 4
+              ? Objectif.obstacles
+              : Objectif.values[(n + r.nextInt(3)) % 3];
+  // nombre de couleurs : 5 = facile, 7 = dur
+  final nc = n <= 4
       ? 5
-      : sorte <= 1
-          ? (n <= 15 ? 5 : 6)
-          : sorte == 4 && n >= 30
-              ? 7
-              : 6;
+      : objectif == Objectif.animaux
+          ? (sorte >= 2 && n >= 10 ? 7 : 6)
+          : (n <= 8 ? 5 : 6);
   // 7 familles de couleurs bien differentes
   final familles = [
     [0], [1], [2], [4, 8], [5], [7], [3, 6] //
@@ -579,102 +665,65 @@ NiveauA fabriquerA(int n) {
   final couleurs = [
     for (final f in familles.take(nc)) f[r.nextInt(f.length)]
   ];
-  final forme = formeDe(n <= 5 ? 0 : r.nextInt(8), w, h);
-  final cases = forme.where((b) => b).length;
-  final part = cases / 90;
-  final objectif = n == 1
-      ? Objectif.score
-      : n == 2
-          ? Objectif.collecte
-          : n == 3
-              ? Objectif.glace
-              : n == 4
-                  ? Objectif.obstacles
-                  : Objectif.values[(n + r.nextInt(2)) % 4];
-  // avec 7 couleurs, les obstacles bloqueraient trop le plateau
-  if (objectif == Objectif.obstacles && nc > 6) {
-    couleurs.removeLast();
-    nc = 6;
-  }
-  // vitesse d'un joueur moyen (mesuree en simulation) : points et animaux
-  // d'une couleur ramasses par coup
-  final ppc = const {5: 2569, 6: 1277, 7: 771}[nc]! * part;
-  final apc = const {5: 12.3, 6: 5.9, 7: 3.5}[nc]! * part;
+  final forme = formeDe(n <= 4 ? 0 : r.nextInt(14), w, h);
+  final part = forme.where((b) => b).length / 90;
+  // vitesse d'un joueur moyen (mesuree en simulation)
+  final ppc = const {5: 1971, 6: 1284, 7: 898}[nc]! * part; // points / coup
+  final apc = const {5: 9.15, 6: 5.25, 7: 3.4}[nc]! * part; // d'une couleur
   // la part de cette vitesse qu'il faut atteindre
-  const exigence = [.5, .6, .7, .78, .85];
-  final k = exigence[sorte];
-  final glace = List<int>.filled(w * h, 0);
+  const exigence = [.5, .6, .62, .7, .85];
+  const exigenceDur = [.5, .6, .65, .75, .95];
+  final k = exigence[sorte], kd = exigenceDur[sorte];
   final obst = List<int>.filled(w * h, 0);
+  final prisons = List<int>.filled(w * h, 0);
   var coups = 20, quantite = 0;
   var cibles = <int>[];
-  var etoiles = <int>[0, 0, 0];
   switch (objectif) {
-    case Objectif.score:
-      coups = 20 + r.nextInt(6);
-      quantite = max(1000, (ppc * coups * k / 100).round() * 100);
-      etoiles = [quantite, (quantite * 1.3).round(), (quantite * 1.6).round()];
-    case Objectif.collecte:
-      coups = 18 + r.nextInt(8);
+    case Objectif.animaux:
+      // liberer tant d'animaux de telle couleur
       final copie = List<int>.of(couleurs)..shuffle(r);
-      cibles = copie.take(n < 10 || sorte <= 1 ? 1 : 2).toList();
-      quantite = (apc * coups * k).round().clamp(10, 150);
-      final base = ppc * coups;
-      etoiles = [0, (base * .6).round(), (base * .85).round()];
-    case Objectif.glace:
-      // ou est la glace : centre, anneau, bas, damier ou au hasard
-      final motif = n == 3 ? 0 : r.nextInt(5);
-      const nombre = [12, 18, 24, 30, 38];
-      final voulu = nombre[sorte] + r.nextInt(5);
-      final epaisse = sorte >= 2 ? .3 + sorte * .15 : 0.0;
-      final candidates = <int>[];
-      for (var c = 0; c < w * h; c++) {
-        if (!forme[c]) continue;
-        final x = c % w, y = c ~/ w;
-        final dx = (x - 4).abs(), dy = (y - 4.5).abs();
-        final bon = switch (motif) {
-          0 => dx <= 2 && dy <= 2.5,
-          1 => dx >= 3 || dy >= 3.5,
-          2 => y >= h - 4,
-          3 => (x + y).isEven,
-          _ => true,
-        };
-        if (bon) candidates.add(c);
+      cibles = copie.take(n < 8 || sorte <= 1 ? 1 : (sorte <= 3 ? 2 : 3)).toList();
+      // plusieurs couleurs a la fois : un peu plus de temps
+      final ka = k * const [1.0, .85, .8][cibles.length - 1];
+      final essai = 14 + r.nextInt(7);
+      quantite = ((apc * essai * ka / 5).round() * 5).clamp(10, 45);
+      coups = (quantite / (apc * ka)).ceil().clamp(8, 30);
+      // quelques obstacles pour decorer, plus tard dans l'aventure
+      if (n >= 12) {
+        for (final c in placer(r, forme, w, h, 2 + sorte)) {
+          obst[c] = 1 + r.nextInt(2);
+        }
       }
-      candidates.shuffle(r);
-      for (final c in candidates.take(voulu)) {
-        glace[c] = r.nextDouble() < epaisse ? 2 : 1;
-      }
-      final couches = glace.fold<int>(0, (a, b) => a + b);
-      // coups necessaires pour un joueur moyen (mesures en simulation)
-      final besoin = const {5: 5.0, 6: 6.5, 7: 15.0}[nc]! +
-          const {5: .08, 6: .19, 7: .23}[nc]! * couches;
-      coups = (besoin / k).ceil().clamp(10, 45);
-      quantite = couches;
-      final base = ppc * coups;
-      etoiles = [0, (base * .6).round(), (base * .85).round()];
-    case Objectif.obstacles:
-      // buissons, caisses et animaux enchaines, plutot en haut du plateau
+    case Objectif.prisonniers:
       const nombre = [6, 9, 12, 15, 18];
       final voulu = nombre[sorte] + r.nextInt(3);
-      final places = [
-        for (var c = 0; c < w * h; c++)
-          if (forme[c] && c ~/ w < h - 3) c
-      ]..shuffle(r);
-      for (final c in places.take(voulu)) {
-        obst[c] = sorte >= 2
-            ? const [1, 1, 2, 3][r.nextInt(4)]
-            : const [1, 3][r.nextInt(2)];
+      final sortes = sorte <= 1 ? const [bulle, glace] : const [bulle, glace, chaines, cage];
+      for (final c in placer(r, forme, w, h, voulu)) {
+        prisons[c] = sortes[r.nextInt(sortes.length)];
       }
-      final total = obst.where((x) => x > 0).length;
-      // coups necessaires pour un joueur moyen (mesures en simulation)
-      final besoin = nc <= 5 ? 1 + .4 * total : 1 + .85 * total;
-      const exigenceObst = [.5, .6, .75, .88, 1.05];
-      coups = (besoin / exigenceObst[sorte]).ceil().clamp(10, 40);
-      quantite = total;
-      final base = ppc * coups;
-      etoiles = [0, (base * .6).round(), (base * .85).round()];
+      final pv = prisons.fold<int>(0, (a, b) => a + viePrisons[b]);
+      final besoin = (nc <= 5 ? 7 + .3 * pv : 8 + .6 * pv) * 1.3;
+      coups = (besoin / kd).ceil().clamp(10, 40);
+      quantite = prisons.where((x) => x > 0).length;
+    case Objectif.obstacles:
+      const nombre = [6, 9, 12, 15, 18];
+      final voulu = nombre[sorte] + r.nextInt(3);
+      final sortes = sorte <= 1
+          ? const [1, 2]
+          : sorte == 2
+              ? const [1, 2, 3]
+              : const [1, 2, 3, 4];
+      for (final c in placer(r, forme, w, h, voulu, lignesMax: h - 2)) {
+        obst[c] = sortes[r.nextInt(sortes.length)];
+      }
+      final pv = obst.fold<int>(0, (a, b) => a + (b > 0 ? vieObstacles[b - 1] : 0));
+      final besoin = nc <= 5 ? 4 + .14 * pv : 4 + .3 * pv;
+      coups = (besoin / kd).ceil().clamp(10, 40);
+      quantite = obst.where((x) => x > 0).length;
   }
+  final base = ppc * coups;
+  final etoiles = [0, (base * .55).round(), (base * .8).round()];
   final bonusCoup = max(100, (ppc * .5 / 10).round() * 10);
-  return NiveauA(n, sorte, coups, w, h, couleurs, forme, glace, objectif,
-      cibles, quantite, etoiles, bonusCoup, obst);
+  return NiveauA(n, sorte, coups, w, h, couleurs, forme, obst, prisons,
+      objectif, cibles, quantite, etoiles, bonusCoup);
 }
