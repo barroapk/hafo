@@ -1,4 +1,5 @@
 import 'dart:math';
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
@@ -801,49 +802,25 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
     final c = Canvas(enregistreur);
     // l'ile en entier
     poserImage(c, g.ile.image, g.image);
-    // le plateau : un tapis d'herbe plus sombre, avec un damier tres doux
-    final bord = RRect.fromRectAndRadius(
-        g.plateau.inflate(g.s * .35), Radius.circular(g.s * .9));
-    c.drawRRect(
-        bord.shift(Offset(0, g.s * .18)),
-        Paint()
-          ..color = const Color(0x33203000)
-          ..maskFilter = MaskFilter.blur(BlurStyle.normal, g.s * .35));
-    c.drawRRect(bord, Paint()..color = const Color(0x2E2A4A00));
-    c.save();
-    c.clipRRect(bord);
+    // le plateau : une pelouse tondue en damier, aux bords fondus dans l'herbe
+    final zone = g.plateau.inflate(g.s * .6);
+    c.saveLayer(zone.inflate(g.s), Paint());
+    c.drawRect(zone, Paint()..color = const Color(0x1A1F4D00));
     for (var j = 0; j < niv.h; j++) {
       for (var i = 0; i < niv.w; i++) {
         if ((i + j).isOdd) continue;
-        c.drawRRect(
-            RRect.fromRectAndRadius(
-                Rect.fromLTWH(g.plateau.left + i * g.s,
-                    g.plateau.top + j * g.s, g.s, g.s),
-                Radius.circular(g.s * .18)),
-            Paint()..color = const Color(0x14FFFFFF));
+        c.drawRect(
+            Rect.fromLTWH(
+                g.plateau.left + i * g.s, g.plateau.top + j * g.s, g.s, g.s),
+            Paint()..color = const Color(0x16FFFFC8));
       }
     }
-    // lumiere du soleil en haut a gauche
     c.drawRRect(
-        bord,
+        RRect.fromRectAndRadius(zone.deflate(g.s * .3), Radius.circular(g.s)),
         Paint()
-          ..shader = ui.Gradient.linear(bord.outerRect.topLeft,
-              bord.outerRect.bottomRight, const [
-            Color(0x30FFF8D0),
-            Color(0x00FFF8D0),
-            Color(0x18002000)
-          ], const [
-            0,
-            .55,
-            1
-          ]));
+          ..blendMode = BlendMode.dstIn
+          ..maskFilter = MaskFilter.blur(BlurStyle.normal, g.s * .5));
     c.restore();
-    c.drawRRect(
-        bord,
-        Paint()
-          ..color = const Color(0x80FFFFFF)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 2);
     for (final f in niv.foin) {
       final im = art['d_foin']!;
       poserImage(
@@ -979,20 +956,80 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
         alerte ? const Color(0xFFFF5A4E) : Colors.white, const Color(0xFF0B1240));
   }
 
-  // un animal vu de dessus : l'image a la tete en haut, on la fait tourner
+  // un animal vu de dessus : l'image a la tete en haut, on la fait tourner.
+  // L'image est posee sur une petite grille souple : la tete se balance, la
+  // queue remue, le corps ondule quand il court.
+  static const _cols = 4, _lignes = 8;
+  final _textures = <String, Float32List>{};
+  final _peintures = <String, Paint>{};
+  late final Uint16List _triangles = () {
+    final idx = <int>[];
+    for (var j = 0; j < _lignes; j++) {
+      for (var i = 0; i < _cols; i++) {
+        final a = j * (_cols + 1) + i, b = a + 1, c = a + _cols + 1, d = c + 1;
+        idx.addAll([a, b, c, b, d, c]);
+      }
+    }
+    return Uint16List.fromList(idx);
+  }();
+
   void dessinerVue(Canvas c, int espece, Offset centre, double angle, double long,
-      {double sx = 1, double sy = 1, double alpha = 1}) {
+      {double sx = 1,
+      double sy = 1,
+      double alpha = 1,
+      double tete = 0,
+      double queue = 0,
+      double onde = 0,
+      double phase = 0,
+      double souffle = 0}) {
     final nom = espece == heros ? vueHeros(niveauActuel) : vues[espece];
     final im = art[nom]!;
     final larg = long * im.width / im.height;
+    final tex = _textures.putIfAbsent(nom, () {
+      final l = Float32List((_cols + 1) * (_lignes + 1) * 2);
+      for (var j = 0; j <= _lignes; j++) {
+        for (var i = 0; i <= _cols; i++) {
+          final k = j * (_cols + 1) + i;
+          l[k * 2] = i / _cols * im.width;
+          l[k * 2 + 1] = j / _lignes * im.height;
+        }
+      }
+      return l;
+    });
+    final pos = Float32List(tex.length);
+    for (var j = 0; j <= _lignes; j++) {
+      final b = j / _lignes - .5; // -0.5 = la tete
+      final wt = ((-.12 - b) / .38).clamp(0.0, 1.0);
+      final wq = ((b - .18) / .32).clamp(0.0, 1.0);
+      final decale = wt * wt * tete * long * .1 +
+          wq * wq * queue * long * .11 +
+          sin(b * pi * 2 + phase) * onde * larg * .07;
+      for (var i = 0; i <= _cols; i++) {
+        final k = j * (_cols + 1) + i;
+        final a = i / _cols - .5;
+        pos[k * 2] = (a * larg * (1 + souffle * .03) + decale) * sx;
+        pos[k * 2 + 1] = b * long * sy;
+      }
+    }
+    final v = ui.Vertices.raw(ui.VertexMode.triangles, pos,
+        textureCoordinates: tex, indices: _triangles);
+    var peinture = _peintures.putIfAbsent(
+        nom,
+        () => Paint()
+          ..shader = ImageShader(im, TileMode.clamp, TileMode.clamp,
+              Matrix4.identity().storage,
+              filterQuality: FilterQuality.medium));
+    if (alpha < 1) {
+      peinture = Paint()
+        ..shader = peinture.shader
+        ..color = Color.fromRGBO(0, 0, 0, alpha.clamp(0.0, 1.0));
+    }
     c.save();
     c.translate(centre.dx, centre.dy);
     c.rotate(angle);
-    c.scale(sx, sy);
-    poserImage(c, nom,
-        Rect.fromCenter(center: Offset.zero, width: larg, height: long),
-        alpha: alpha);
+    c.drawVertices(v, BlendMode.srcOver, peinture);
     c.restore();
+    v.dispose();
   }
 
   void dessinerBete(Canvas c, Geo g, Bete b) {
@@ -1048,8 +1085,30 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
       c.drawCircle(base, g.tBete(b) * .45,
           Paint()..color = const Color(0x88FF2020));
     }
+    // au repos : il respire, balance la tete, remue la queue
+    var balTete = sin(t * 1.7 + phase * 2) * .25;
+    var balQueue = sin(t * 3.1 + phase) * .35;
+    var onde = 0.0, ph = 0.0;
+    if (gl != null && t >= gl.debut) {
+      // il court : tout le corps ondule
+      final foulee = (t - gl.debut) / .05;
+      balTete = sin(foulee * pi) * .6;
+      balQueue = sin(foulee * pi + 1) * 1.1;
+      onde = .8;
+      ph = foulee * pi;
+    }
+    if (bq != null && t >= bq) {
+      balQueue += sin((t - bq) * 40) * .8 * (1 - (t - bq) / .35);
+    }
     dessinerVue(c, b.espece, base, angle, g.tBete(b) * chute * gros,
-        sx: sx, sy: sy, alpha: arrivee);
+        sx: sx,
+        sy: sy,
+        alpha: arrivee,
+        tete: balTete,
+        queue: balQueue,
+        onde: onde,
+        phase: ph,
+        souffle: sin(t * 2.4 + phase));
     if (b.espece == heros) dessinerBombe(c, g, b, base, g.tBete(b));
   }
 
@@ -1068,8 +1127,13 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
   void enCourse(Canvas c, Geo g, Acteur a) {
     final pas = a.dist / (g.s * .28);
     final k = sin(pas * pi);
-    dessinerVue(c, a.b.espece, a.p, a.angle + k * .14, a.taille * (1 + k.abs() * .07),
-        sx: 1 - k.abs() * .05, sy: 1.06);
+    dessinerVue(c, a.b.espece, a.p, a.angle + k * .08, a.taille * (1 + k.abs() * .06),
+        sx: 1 - k.abs() * .04,
+        sy: 1.05,
+        tete: sin(pas * pi) * .7,
+        queue: sin(pas * pi + 1) * 1.2,
+        onde: 1,
+        phase: pas * pi);
   }
 
   void peindre(Canvas c, Size taille) {
@@ -1200,12 +1264,9 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
     return Padding(
       padding: const EdgeInsets.fromLTRB(10, 6, 10, 8),
       child: Row(children: [
-        Bouton3D(
-          haut: const Color(0xFF6CC6FF),
-          bas: const Color(0xFF1668C9),
-          marge: const EdgeInsets.all(6),
-          action: () => Navigator.pop(context),
-          enfant: Image.asset('${dossier}ic_retour.webp', width: 30, height: 30),
+        GestureDetector(
+          onTap: () => Navigator.pop(context),
+          child: Image.asset('${dossier}ic_retour.webp', width: 42, height: 42),
         ),
         Expanded(
           child: Center(
@@ -1213,7 +1274,7 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
               onLongPress: sauter,
               child: Container(
                 padding:
-                    const EdgeInsets.symmetric(horizontal: 18, vertical: 6),
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
                 decoration: BoxDecoration(
                   gradient: LinearGradient(
                       begin: Alignment.topCenter,
@@ -1223,9 +1284,9 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
                           : dur
                               ? const [Color(0xFFFF7A6B), Color(0xFFB3261E)]
                               : const [Color(0xFF6CC6FF), Color(0xFF1668C9)]),
-                  borderRadius: BorderRadius.circular(18),
+                  borderRadius: BorderRadius.circular(16),
                   border:
-                      Border.all(color: const Color(0xFFFFE37A), width: 2.5),
+                      Border.all(color: const Color(0xCCFFFFFF), width: 1.5),
                   boxShadow: const [
                     BoxShadow(color: Color(0x66000000), offset: Offset(0, 4))
                   ],
@@ -1237,8 +1298,9 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
                             ? 'TRÈS DIFFICILE'
                             : 'DIFFICILE',
                         style: texteBouton.copyWith(
-                            fontSize: 11, letterSpacing: 1.2)),
-                  Text('NIVEAU $niveauActuel', style: texteBouton),
+                            fontSize: 9, letterSpacing: 1.2)),
+                  Text('Niveau $niveauActuel',
+                      style: texteBouton.copyWith(fontSize: 15)),
                   const SizedBox(height: 3),
                   progression(),
                 ]),
@@ -1246,23 +1308,43 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
             ),
           ),
         ),
-        const SizedBox(width: 50),
+        const SizedBox(width: 42),
       ]),
     );
   }
 
-  Widget bouton(String ic, String texte, Color haut, Color bas,
-          VoidCallback? action) =>
-      Bouton3D(
-        haut: haut,
-        bas: bas,
-        marge: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-        action: action,
-        enfant: Row(mainAxisSize: MainAxisSize.min, children: [
-          Image.asset('$dossier$ic.webp', width: 28, height: 28),
-          const SizedBox(width: 6),
-          Text(texte, style: texteBouton),
-        ]),
+  // un petit bouton rond en verre, qui laisse voir le jeu
+  Widget bouton(String ic, String texte, VoidCallback? action) =>
+      GestureDetector(
+        onTap: action,
+        child: Opacity(
+          opacity: action == null ? .45 : 1,
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Container(
+              width: 54,
+              height: 54,
+              padding: const EdgeInsets.all(9),
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: const Color(0x4414306B),
+                border: Border.all(color: const Color(0x99FFFFFF), width: 1.5),
+                boxShadow: const [
+                  BoxShadow(color: Color(0x33000000), blurRadius: 8)
+                ],
+              ),
+              child: Image.asset('$dossier$ic.webp'),
+            ),
+            const SizedBox(height: 3),
+            Text(texte,
+                style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                    shadows: [
+                      Shadow(color: Color(0xAA000000), offset: Offset(0, 1))
+                    ])),
+          ]),
+        ),
       );
 
   @override
@@ -1296,27 +1378,19 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
                     entete(),
                     const Spacer(),
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Row(mainAxisSize: MainAxisSize.min, children: [
-                          bouton(
-                              'i2_retour',
-                              'Annuler',
-                              const Color(0xFF6CC6FF),
-                              const Color(0xFF1668C9),
-                              fini || historique.isEmpty
-                                  ? null
-                                  : () => setState(revenir)),
-                          const SizedBox(width: 14),
-                          bouton(
-                              'ic_rejouer',
-                              'Recommencer',
-                              const Color(0xFFFFB74D),
-                              const Color(0xFFE06A12),
-                              fini ? null : () => setState(charger)),
-                        ]),
-                      ),
+                      padding: const EdgeInsets.fromLTRB(22, 0, 22, 10),
+                      child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            bouton(
+                                'i2_retour',
+                                'Annuler',
+                                fini || historique.isEmpty
+                                    ? null
+                                    : () => setState(revenir)),
+                            bouton('ic_rejouer', 'Recommencer',
+                                fini ? null : () => setState(charger)),
+                          ]),
                     ),
                   ]),
                 ),
