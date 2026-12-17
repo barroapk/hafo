@@ -1,8 +1,31 @@
+import 'dart:math';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'jeu.dart';
 
 const dossier = 'assets/images/';
+
+// ---------- sauvegarde sur le telephone ----------
+late SharedPreferences memoire;
+String pseudo = 'LoupBlanc';
+
+Future<void> chargerSauvegarde() async {
+  memoire = await SharedPreferences.getInstance();
+  niveauActuel = memoire.getInt('niveau') ?? 1;
+  var p = memoire.getString('pseudo');
+  if (p == null) {
+    // LoupBlanc + un petit code unique, que le joueur pourra changer
+    final r = Random();
+    const signes = '0123456789abcdef';
+    p = 'LoupBlanc_${List.generate(5, (_) => signes[r.nextInt(16)]).join()}';
+    await memoire.setString('pseudo', p);
+  }
+  pseudo = p;
+}
+
+void sauver() => memoire.setInt('niveau', niveauActuel);
 final art = <String, ui.Image>{};
 
 Future<void> chargerArt(List<String> noms) async {
@@ -134,53 +157,77 @@ const texteBouton = TextStyle(
     fontWeight: FontWeight.w900,
     shadows: [Shadow(color: Color(0x88000000), offset: Offset(1, 2))]);
 
-// fenetre en bois utilisee pour les messages, la victoire et la defaite
+// fenetre Skyhowl pour les messages, la victoire et la defaite
 Future<T?> panneau<T>(BuildContext context, String titre, Widget corps,
     List<Widget> Function(BuildContext) boutons) {
   return showDialog<T>(
     context: context,
     barrierDismissible: false,
+    barrierColor: const Color(0x99101A40),
     builder: (c) => Dialog(
       backgroundColor: Colors.transparent,
       insetPadding: const EdgeInsets.symmetric(horizontal: 26),
       child: TweenAnimationBuilder<double>(
-        tween: Tween<double>(begin: .5, end: 1.0),
-        duration: const Duration(milliseconds: 450),
-        curve: Curves.easeOutBack,
+        tween: Tween<double>(begin: .4, end: 1.0),
+        duration: const Duration(milliseconds: 500),
+        curve: Curves.elasticOut,
         builder: (_, v, enfant) => Transform.scale(scale: v, child: enfant),
-        child: Container(
-          padding: const EdgeInsets.fromLTRB(16, 14, 16, 22),
-          decoration: BoxDecoration(
-            gradient: const LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [Color(0xFFFFF8E6), Color(0xFFFFE3AE)]),
-            borderRadius: BorderRadius.circular(30),
-            border: Border.all(color: const Color(0xFFB9743A), width: 7),
-            boxShadow: const [
-              BoxShadow(
-                  color: Color(0x88000000),
-                  blurRadius: 20,
-                  offset: Offset(0, 10))
-            ],
+        child: Stack(clipBehavior: Clip.none, children: [
+          Container(
+            margin: const EdgeInsets.only(top: 24),
+            padding: const EdgeInsets.fromLTRB(18, 38, 18, 22),
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [Color(0xFFFFFFFF), Color(0xFFDDF0FF)]),
+              borderRadius: BorderRadius.circular(32),
+              border: Border.all(color: const Color(0xFFFFC83A), width: 5),
+              boxShadow: const [
+                BoxShadow(
+                    color: Color(0x88000830),
+                    blurRadius: 24,
+                    offset: Offset(0, 12))
+              ],
+            ),
+            child: DefaultTextStyle.merge(
+              style: const TextStyle(color: Color(0xFF1B3A6B)),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                corps,
+                const SizedBox(height: 18),
+                Wrap(
+                    alignment: WrapAlignment.center,
+                    spacing: 14,
+                    runSpacing: 14,
+                    children: boutons(c)),
+              ]),
+            ),
           ),
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Text(titre,
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                    fontSize: 25,
-                    fontWeight: FontWeight.w900,
-                    color: Color(0xFF7A3E12))),
-            const SizedBox(height: 12),
-            corps,
-            const SizedBox(height: 18),
-            Wrap(
-                alignment: WrapAlignment.center,
-                spacing: 14,
-                runSpacing: 14,
-                children: boutons(c)),
-          ]),
-        ),
+          // le ruban dore du titre
+          Positioned(
+            top: 0,
+            left: 30,
+            right: 30,
+            child: Container(
+              height: 50,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                gradient: const LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [Color(0xFFFFE37A), Color(0xFFF5A300)]),
+                borderRadius: BorderRadius.circular(25),
+                border: Border.all(color: Colors.white, width: 3),
+                boxShadow: const [
+                  BoxShadow(color: Color(0x66000000), offset: Offset(0, 4))
+                ],
+              ),
+              child: Text(titre,
+                  textAlign: TextAlign.center,
+                  style: texteBouton.copyWith(fontSize: 22)),
+            ),
+          ),
+        ]),
       ),
     ),
   );

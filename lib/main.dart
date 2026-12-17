@@ -1,731 +1,406 @@
 import 'dart:math';
-import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'art.dart';
 import 'jeu.dart';
 import 'plateau.dart';
 
-void main() {
+void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
+  SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+  await chargerSauvegarde();
   runApp(MaterialApp(
-    title: 'HAFO',
+    title: 'Skyhowl',
     debugShowCheckedModeBanner: false,
-    theme: ThemeData(colorSchemeSeed: const Color(0xFFF59E0B)),
-    home: const Accueil(),
+    theme: ThemeData(colorSchemeSeed: const Color(0xFF2E8EF0)),
+    home: const Ouverture(),
   ));
 }
 
-typedef Mouvement = Offset Function(double u, double v);
+// passage en fondu d'un ecran a l'autre
+Route<void> fondu(Widget page) => PageRouteBuilder(
+      transitionDuration: const Duration(milliseconds: 500),
+      pageBuilder: (_, __, ___) => page,
+      transitionsBuilder: (_, a, __, enfant) =>
+          FadeTransition(opacity: a, child: enfant),
+    );
 
-double zone(double u, double v, double x, double y, double r) =>
-    exp(-((u - x) * (u - x) + (v - y) * (v - y)) / (r * r));
-
-double doux(double x) {
-  final k = x.clamp(0.0, 1.0);
-  return k * k * (3 - 2 * k);
+// ---------- l'ouverture : le logo arrive dans un ciel etoile ----------
+class Ouverture extends StatefulWidget {
+  const Ouverture({super.key});
+  @override
+  State<Ouverture> createState() => _OuvertureState();
 }
 
-// deplacement d'un point quand on tourne autour de (px, py), image de L x H
-Offset tourne(double u, double v, double px, double py, double angle, double l,
-    double h) {
-  final dx = (u - px) * l, dy = (v - py) * h;
-  final x = dx * cos(angle) - dy * sin(angle);
-  final y = dx * sin(angle) + dy * cos(angle);
-  return Offset((x - dx) / l, (y - dy) / h);
+class _OuvertureState extends State<Ouverture>
+    with SingleTickerProviderStateMixin {
+  late final anim = AnimationController(
+      vsync: this, duration: const Duration(milliseconds: 3000))
+    ..forward().whenComplete(partir);
+  var parti = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    for (final n in ['accueil', 'logo_skyhowl', imageHeros(niveauActuel)]) {
+      precacheImage(AssetImage('$dossier$n.webp'), context);
+    }
+  }
+
+  void partir() {
+    if (parti || !mounted) return;
+    parti = true;
+    Navigator.pushReplacement(context, fondu(const Accueil()));
+  }
+
+  @override
+  void dispose() {
+    anim.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: partir,
+      child: Scaffold(
+        body: AnimatedBuilder(
+          animation: anim,
+          builder: (context, _) {
+            final v = anim.value;
+            final logo = Curves.elasticOut
+                .transform(((v - .12) / .45).clamp(0.0, 1.0));
+            final flotte = sin(v * pi * 4) * 6;
+            return Stack(fit: StackFit.expand, children: [
+              CustomPaint(painter: Ciel(v * 3)),
+              Center(
+                child: Transform.translate(
+                  offset: Offset(0, flotte - 30),
+                  child: Transform.scale(
+                    scale: .2 + logo * .8,
+                    child: Opacity(
+                      opacity: ((v - .1) / .15).clamp(0.0, 1.0),
+                      child: Image.asset('${dossier}logo_skyhowl.webp',
+                          width: MediaQuery.of(context).size.width * .88),
+                    ),
+                  ),
+                ),
+              ),
+              // la barre de chargement doree
+              Positioned(
+                left: 60,
+                right: 60,
+                bottom: 90,
+                child: Container(
+                  height: 14,
+                  decoration: BoxDecoration(
+                      color: const Color(0x44FFFFFF),
+                      borderRadius: BorderRadius.circular(7)),
+                  alignment: Alignment.centerLeft,
+                  child: FractionallySizedBox(
+                    widthFactor: Curves.easeInOut.transform(v),
+                    child: Container(
+                      decoration: BoxDecoration(
+                        gradient: const LinearGradient(
+                            colors: [Color(0xFFFFE37A), Color(0xFFF5A300)]),
+                        borderRadius: BorderRadius.circular(7),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ]);
+          },
+        ),
+      ),
+    );
+  }
 }
 
-class Oeil {
-  final double u, v, ru, rv;
-  const Oeil(this.u, this.v, this.ru, this.rv);
+// un ciel du soir : degrade, etoiles qui scintillent, lune et nuages
+class Ciel extends CustomPainter {
+  final double t;
+  Ciel(this.t);
+
+  @override
+  void paint(Canvas c, Size s) {
+    final r = Rect.fromLTWH(0, 0, s.width, s.height);
+    c.drawRect(
+        r,
+        Paint()
+          ..shader = const LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [
+                Color(0xFF241468),
+                Color(0xFF2B4FC9),
+                Color(0xFF59B8FF)
+              ]).createShader(r));
+    final h = Random(5);
+    for (var i = 0; i < 70; i++) {
+      final p = Offset(h.nextDouble() * s.width, h.nextDouble() * s.height * .6);
+      final k = .4 + .6 * sin(t * 3 + i).abs();
+      c.drawCircle(p, .8 + h.nextDouble() * 1.8,
+          Paint()..color = Color.fromRGBO(255, 255, 255, k));
+    }
+    final lune = Offset(s.width * .8, s.height * .14);
+    c.drawCircle(
+        lune,
+        70,
+        Paint()
+          ..shader = RadialGradient(colors: const [
+            Color(0x66FFE37A),
+            Color(0x00FFE37A)
+          ]).createShader(Rect.fromCircle(center: lune, radius: 70)));
+    c.drawCircle(lune, 26, Paint()..color = const Color(0xFFFFE9A0));
+    c.drawCircle(lune + const Offset(11, -7), 23,
+        Paint()..color = const Color(0xFF2A3FB0));
+    // des nuages qui glissent en bas
+    for (var i = 0; i < 7; i++) {
+      final x = (i * s.width / 4 + t * 25 * (1 + i % 3)) % (s.width + 240) - 120;
+      final y = s.height * (.86 + (i % 3) * .05);
+      final p = Paint()..color = Color.fromRGBO(255, 255, 255, .55 + (i % 3) * .15);
+      for (var j = 0; j < 4; j++) {
+        c.drawCircle(Offset(x + j * 34 - 50, y - (j == 1 || j == 2 ? 18 : 0)),
+            36 + (j % 2) * 10, p);
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(Ciel old) => true;
 }
 
-const yeuxMouton = [Oeil(.695, .68, .062, .082), Oeil(.873, .636, .03, .062)];
-const yeuxLion = [Oeil(.249, .38, .034, .062), Oeil(.378, .50, .034, .062)];
-const yeuxGirafe = [Oeil(.587, .43, .07, .092), Oeil(.807, .42, .028, .07)];
-const yeuxOiseau = [Oeil(.542, .253, .052, .072), Oeil(.728, .253, .042, .07)];
-
+// ---------- l'accueil : l'ile, le loup blanc, et le bouton jouer ----------
 class Accueil extends StatefulWidget {
   const Accueil({super.key});
   @override
   State<Accueil> createState() => _AccueilState();
 }
 
-class _AccueilState extends State<Accueil> with TickerProviderStateMixin {
+class _AccueilState extends State<Accueil> with SingleTickerProviderStateMixin {
   late final horloge =
       AnimationController(vsync: this, duration: const Duration(hours: 1))
         ..repeat();
-  late final entree = AnimationController(
-      vsync: this, duration: const Duration(milliseconds: 2200))
-    ..forward();
-  final sauts = <String, double>{};
-  double depart = 1.2;
-  int onglet = 2;
+  double saut = -9; // moment du dernier saut du loup
+  final coeurs = <double>[];
 
-  double get temps => horloge.value * 3600;
-
-  @override
-  void initState() {
-    super.initState();
-    chargerArt([
-      'mouton', 'lion', 'girafe', 'oiseau', 'branche', 'feuillage', 'd_herbe',
-      'touffe', 'feuille',
-      'd_fleur_b', 'd_fleur_r', 'd_fleur_j', 'd_buisson',
-    ]).then((_) {
-      if (mounted) setState(() {});
-    });
-  }
+  double get t => horloge.value * 3600;
 
   @override
   void dispose() {
     horloge.dispose();
-    entree.dispose();
     super.dispose();
   }
 
-  // ----- le mouton broute, releve la tete, mache -----
-  double get teteMouton {
-    final c = temps % 6;
-    if (c < 2.4) return 0;
-    if (c < 3.0) return doux((c - 2.4) / .6);
-    if (c < 4.8) return 1;
-    if (c < 5.4) return 1 - doux((c - 4.8) / .6);
-    return 0;
-  }
+  // les etapes du loup
+  static const etapes = [
+    (1, 'Louveteau'),
+    (20, 'Louveteau joueur'),
+    (60, 'Explorateur'),
+    (150, 'Gardien'),
+    (300, 'Champion'),
+    (500, 'Roi des Nuages'),
+  ];
 
-  Offset mouton(double u, double v) {
-    final pattes = (1 - doux((u - .60) / .08)) * doux((v - .72) / .08);
-    final poids = doux((u - .36) / .2) * doux((v - .36) / .16) * (1 - pattes);
-    final lever = teteMouton;
-    final mache = sin(temps * 13) * (lever < .5 ? 1.0 : .6);
-    final bouche = zone(u, v, .80, .86, .12) * mache;
-    final d = tourne(u, v, .58, .50, -.32 * lever * poids, 518, 393);
-    return d + Offset(bouche * .008, bouche * .03);
-  }
-
-  // ----- le lion penche la tete, tape de la patte, remue la queue -----
-  Offset lion(double u, double v) {
-    final tete = doux((.62 - u) / .2) * doux((.86 - v) / .2);
-    final d = tourne(u, v, .20, .80, sin(temps * 1.1) * .075 * tete, 904, 487);
-    final p = temps % 4.5;
-    final patte =
-        zone(u, v, .24, .90, .13) * (p < 1.5 ? sin(p / 1.5 * pi * 3).abs() : 0.0);
-    final queue = zone(u, v, .93, .83, .11);
-    return d +
-        Offset(queue * sin(temps * 3.2) * .03,
-            -patte * .12 - queue * (sin(temps * 3.2) + 1) * .09);
-  }
-
-  // ----- la girafe tend le cou, mord les feuilles, puis les mache -----
-  double get cycleGirafe => temps % 8;
-  // 0 = au repos, 1 = le museau dans les feuilles
-  double get allonge {
-    final c = cycleGirafe;
-    if (c < 1.3) return doux(c / 1.3);
-    if (c < 2.5) return 1;
-    if (c < 3.6) return 1 - doux((c - 2.5) / 1.1);
-    return 0;
-  }
-
-  // les coups de machoire quand elle arrache les feuilles
-  double get morsure {
-    final c = cycleGirafe;
-    if (c < 1.3 || c > 2.5) return 0;
-    return sin((c - 1.3) / 1.2 * pi * 3).abs();
-  }
-
-  // ce qui reste dans la bouche (1 puis mange petit a petit)
-  double get bouchee {
-    final c = cycleGirafe;
-    if (c < 1.9 || c > 6.0) return 0;
-    if (c < 3.6) return 1;
-    return 1 - (c - 3.6) / 2.4;
-  }
-
-  bool get mache => cycleGirafe > 3.0 && cycleGirafe < 6.0;
-
-  Offset girafe(double u, double v) {
-    // la tete s'avance, la base du cou reste derriere le buisson
-    final tete = doux((u - .10) / .50);
-    final bouche = zone(u, v, .76, .80, .13) *
-        (mache ? sin(temps * 14).abs() : morsure);
-    final machoire = mache ? zone(u, v, .80, .66, .25) * sin(temps * 14) : 0.0;
-    return Offset(tete * allonge * .13 + machoire * .008,
-        tete * allonge * .02 + bouche * .05);
-  }
-
-  Offset oiseau(double u, double v) {
-    final aile = (((u - .5).abs() - .18) / .32).clamp(0.0, 1.0);
-    final t = temps - depart;
-    final vole = t >= 0 && t < 3.6;
-    final battement = vole
-        ? sin(temps * 24) * .30
-        : sin(temps * 3) * .03 + (temps % 5 < .6 ? sin(temps * 22) * .14 : 0.0);
-    return Offset(0, aile * battement);
-  }
-
-  void toucher(String nom) {
-    if (nom == 'oiseau') {
-      if (temps - depart > 3.6) depart = temps;
-    } else if (nom != 'branche') {
-      HapticFeedback.selectionClick();
-      sauts[nom] = temps;
+  (String, String, double) evolution() {
+    var i = 0;
+    while (i + 1 < etapes.length && niveauActuel >= etapes[i + 1].$1) {
+      i++;
     }
-  }
-
-  void dire(String message) {
-    ScaffoldMessenger.of(context)
-      ..clearSnackBars()
-      ..showSnackBar(SnackBar(content: Text(message)));
-  }
-
-  bool cligne(double periode, double decalage) =>
-      (temps + decalage) % periode < .18;
-
-  Widget animal(String nom, double x, double y, double largeur,
-      {Mouvement? bouge,
-      double angle = 0,
-      Alignment pivot = Alignment.center,
-      double souffle = 0,
-      bool miroir = false,
-      List<Oeil> yeux = const [],
-      Color paupiere = Colors.white,
-      bool ferme = false}) {
-    final image = art[nom];
-    if (image == null) return const SizedBox();
-    final saut = ((temps - (sauts[nom] ?? -1.0)) / .5).clamp(0.0, 1.0);
-    Widget dessin = CustomPaint(
-        painter: Vivant(image, bouge, ferme ? yeux : const [], paupiere));
-    if (miroir) dessin = Transform.flip(flipX: true, child: dessin);
-    return Positioned(
-      left: x,
-      top: y - sin(saut * pi) * largeur * .16,
-      width: largeur,
-      height: largeur * image.height / image.width,
-      child: GestureDetector(
-        onTap: () => toucher(nom),
-        child: Transform.rotate(
-          angle: angle,
-          alignment: pivot,
-          child: Transform.scale(
-              scaleY: 1 + souffle,
-              alignment: Alignment.bottomCenter,
-              child: dessin),
-        ),
-      ),
+    if (i + 1 >= etapes.length) return (etapes[i].$2, '', 1);
+    final de = etapes[i].$1, a = etapes[i + 1].$1;
+    return (
+      etapes[i].$2,
+      '${etapes[i + 1].$2} au niveau $a',
+      (niveauActuel - de) / (a - de)
     );
   }
 
-  Widget plante(String nom, double cx, double bas, double largeur,
-      {double balance = 0}) {
-    final image = art[nom];
-    if (image == null) return const SizedBox();
-    final hauteur = largeur * image.height / image.width;
-    return Positioned(
-      left: cx - largeur / 2,
-      top: bas - hauteur,
-      width: largeur,
-      height: hauteur,
-      child: IgnorePointer(
-        child: Transform.rotate(
-          angle: balance,
-          alignment: Alignment.bottomCenter,
-          child: RawImage(image: image, fit: BoxFit.fill),
-        ),
-      ),
-    );
+  void caresser() {
+    HapticFeedback.lightImpact();
+    setState(() {
+      saut = t;
+      coeurs.add(t);
+    });
   }
 
-  // les feuilles dans la bouche, et celle qui tombe
-  List<Widget> feuillesMangees(double w, double yGirafe) {
-    final image = art['feuille'], tete = art['girafe'];
-    if (image == null || tete == null) return const [];
-    final lg = w * .48, ht = lg * tete.height / tete.width;
-    // la place de la bouche, en suivant le mouvement du cou
-    final d = girafe(.76, .77);
-    final pivot = Offset(lg * .075, ht * .95);
-    final p = Offset((.76 + d.dx) * lg, (.77 + d.dy) * ht) - pivot;
-    final a = allonge * .06;
-    final bouche = Offset(-w * .05 + allonge * w * .055, yGirafe) +
-        pivot +
-        Offset(p.dx * cos(a) - p.dy * sin(a), p.dx * sin(a) + p.dy * cos(a));
-    Widget une(Offset o, double taille, double angle, double alpha) =>
-        Positioned(
-          left: o.dx,
-          top: o.dy - taille * .3,
-          width: taille,
-          height: taille * image.height / image.width,
-          child: IgnorePointer(
-            child: Opacity(
-              opacity: alpha.clamp(0.0, 1.0),
-              child: Transform.rotate(
-                angle: angle,
-                alignment: Alignment.centerLeft,
-                child: RawImage(image: image, fit: BoxFit.fill),
-              ),
-            ),
-          ),
-        );
-    final reste = bouchee;
-    final secoue = mache ? sin(temps * 14) * .18 : 0.0;
-    final c = cycleGirafe;
-    return [
-      if (reste > 0)
-        for (var i = 0; i < 3; i++)
-          une(bouche, w * (.035 + .055 * reste), -.45 + i * .5 + secoue, 1),
-      // une feuille s'echappe et tombe en tournant
-      if (c > 2.4 && c < 4.8)
-        une(
-            bouche +
-                Offset(sin((c - 2.4) * 4) * w * .03,
-                    (c - 2.4) * (c - 2.4) * w * .055),
-            w * .055,
-            (c - 2.4) * 3,
-            (4.8 - c) * 1.5),
-    ];
+  Future<void> jouer() async {
+    HapticFeedback.mediumImpact();
+    await Navigator.push(context, fondu(const Jeu()));
+    if (mounted) setState(() {});
   }
-
-  Widget ombre(double cx, double cy, double largeur) => Positioned(
-        left: cx - largeur / 2,
-        top: cy - largeur * .09,
-        width: largeur,
-        height: largeur * .18,
-        child: const IgnorePointer(
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              shape: BoxShape.rectangle,
-              borderRadius: BorderRadius.all(Radius.elliptical(200, 40)),
-              gradient: RadialGradient(
-                  colors: [Color(0x77203000), Color(0x00203000)], radius: 1.6),
-            ),
-          ),
-        ),
-      );
-
-  Widget pastille(String nom, String texte) => Container(
-        padding: const EdgeInsets.fromLTRB(5, 3, 14, 3),
-        decoration: BoxDecoration(
-          gradient: const LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [Color(0xEE7A461C), Color(0xEE3E1F08)]),
-          borderRadius: BorderRadius.circular(24),
-          border: Border.all(color: const Color(0xFFFFD35A), width: 2),
-          boxShadow: const [
-            BoxShadow(color: Color(0x66000000), offset: Offset(0, 4))
-          ],
-        ),
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
-          icone(nom, 32),
-          const SizedBox(width: 5),
-          Text(texte, style: texteBouton),
-        ]),
-      );
-
-  Widget rond(String nom, Color haut, Color bas, String message) => Bouton3D(
-        haut: haut,
-        bas: bas,
-        rayon: 40,
-        marge: const EdgeInsets.all(7),
-        action: () => dire(message),
-        enfant: icone(nom, 42),
-      );
-
-  Widget scene(double w, double h) {
-    final t = temps;
-    if (t - depart > 9) depart = t;
-    final p = ((t - depart) / 3.6).clamp(0.0, 1.0);
-    final vol = sin(p * pi);
-    final perchoir = t % 2.8 < .3 ? sin(t % 2.8 / .3 * pi) * w * .035 : 0.0;
-    final zoom =
-        Curves.elasticOut.transform((entree.value / .7).clamp(0.0, 1.0));
-    final bouton = Curves.easeOutBack
-        .transform(((entree.value - .6) / .4).clamp(0.0, 1.0));
-    final yGirafe = h * .40;
-    final basMouton = h - w * .31;
-    return Stack(children: [
-      const Positioned.fill(
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [Color(0xFF2F8FE8), Color(0xFF96E6FF)],
-              stops: [0, .42],
-            ),
-          ),
-        ),
-      ),
-      Positioned.fill(child: CustomPaint(painter: Nuages(t))),
-      Positioned(
-        left: 0,
-        right: 0,
-        bottom: 0,
-        child: Image.asset('${dossier}fond.webp', fit: BoxFit.fitWidth),
-      ),
-      animal('branche', w * .47, h * .47, w * .56),
-      // les feuilles que la girafe vient brouter, au bout de la branche
-      plante(
-          'touffe',
-          w * .50,
-          yGirafe + w * .41,
-          w * .22 * (1 - bouchee * .14),
-          balance: sin(t * 1.3) * .03 + morsure * sin(t * 40) * .07),
-      animal('girafe', -w * .05 + allonge * w * .055, yGirafe, w * .48,
-          bouge: girafe,
-          angle: allonge * .06,
-          pivot: const Alignment(-.85, .9),
-          yeux: yeuxGirafe,
-          paupiere: const Color(0xFFFDC93B),
-          ferme: cligne(4.1, 1.3) || (mache && temps % 1.6 < .5)),
-      ...feuillesMangees(w, yGirafe),
-      plante('feuillage', w * .05, yGirafe + w * .57, w * .44,
-          balance: sin(t * 1.3) * .015),
-      animal(
-          'oiseau',
-          w * (.60 - vol * .62),
-          h * .47 - w * (.12 + sin(p * 2 * pi) * .08) - vol * h * .13 - perchoir,
-          w * .27,
-          bouge: oiseau,
-          angle: p > 0 && p < 1 ? -sin(p * 2 * pi) * .3 : 0,
-          yeux: yeuxOiseau,
-          paupiere: const Color(0xFF1887D3),
-          ferme: cligne(3.7, .4)),
-      ombre(w * .22, basMouton, w * .40),
-      animal('mouton', -w * .01, basMouton - w * .46 * .759, w * .46,
-          bouge: mouton,
-          souffle: sin(t * 2.2) * .018,
-          yeux: yeuxMouton,
-          paupiere: const Color(0xFFF8C4A0),
-          ferme: cligne(3.3, 0)),
-      plante('d_herbe', w * .375, basMouton + w * .02, w * .13,
-          balance: sin(t * 13) * (teteMouton < .5 ? .07 : .012)),
-      plante('d_fleur_r', w * .05, basMouton + w * .02, w * .06,
-          balance: sin(t * 2) * .12),
-      plante('d_fleur_b', w * .25, basMouton + w * .035, w * .05,
-          balance: sin(t * 2.3) * .12),
-      ombre(w * .66, h - w * .245, w * .62),
-      animal('lion', w * .34, h - w * (.24 + .66 * .539), w * .66,
-          bouge: lion,
-          souffle: sin(t * 1.9) * .022,
-          yeux: yeuxLion,
-          paupiere: const Color(0xFFF8A80C),
-          ferme: cligne(3.9, 2.1)),
-      Positioned.fill(
-          child: IgnorePointer(child: CustomPaint(painter: Papillons(t)))),
-      Positioned(
-        left: w * .07,
-        top: h * .11,
-        width: w * .86,
-        child: Transform.translate(
-          offset: Offset(0, sin(t * 1.6) * 6),
-          child: Transform.scale(
-            scale: zoom,
-            child: Reflet(
-                (t % 4) / 4, Image.asset('${dossier}hafo_logo.png')),
-          ),
-        ),
-      ),
-      Positioned(
-        left: 8,
-        right: 8,
-        top: 8,
-        child: SafeArea(
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              pastille('coeur', '5 Pleine'),
-              pastille('piece', '150'),
-              pastille('etoile', '0'),
-            ],
-          ),
-        ),
-      ),
-      Positioned(
-        left: w * .035,
-        bottom: w * .05,
-        child: rond('cadeau', const Color(0xFFD9A3FF), const Color(0xFF7A2FB5),
-            'Cadeau du jour : bientôt'),
-      ),
-      Positioned(
-        right: w * .035,
-        bottom: w * .05,
-        child: rond('video', const Color(0xFF9AD8FF), const Color(0xFF1668C9),
-            'Vidéo récompensée : bientôt'),
-      ),
-      Positioned(
-        left: w * .23,
-        width: w * .54,
-        bottom: w * .045,
-        child: Transform.scale(
-          scale: bouton * (1 + .04 * sin(t * 4)),
-          child: Bouton3D(
-            rayon: 34,
-            marge: const EdgeInsets.symmetric(vertical: 6),
-            action: () => Navigator.push(
-                context, MaterialPageRoute(builder: (_) => const Jeu())),
-            enfant: Column(mainAxisSize: MainAxisSize.min, children: [
-              Text('JOUER',
-                  style: texteBouton.copyWith(fontSize: 30, height: 1.05)),
-              Text('Niveau $niveauActuel',
-                  style: texteBouton.copyWith(fontSize: 14, height: 1.1)),
-            ]),
-          ),
-        ),
-      ),
-    ]);
-  }
-
-  static const titres = [
-    'Boutique',
-    'Village',
-    'Accueil',
-    'Trophées',
-    'Réglages'
-  ];
-  static const icones = [
-    'boutique',
-    'village',
-    'accueil',
-    'trophee',
-    'reglages'
-  ];
-
-  Widget barre() => Container(
-        decoration: BoxDecoration(
-          gradient: const LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [Color(0xFFFFF6DE), Color(0xFFFFD995)]),
-          borderRadius:
-              const BorderRadius.vertical(top: Radius.circular(24)),
-          border: Border.all(color: const Color(0xFFB9743A), width: 3),
-        ),
-        child: SafeArea(
-          top: false,
-          child: SizedBox(
-            height: 70,
-            child: Row(children: [
-              for (var i = 0; i < 5; i++)
-                Expanded(
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: () {
-                      HapticFeedback.selectionClick();
-                      setState(() => onglet = i);
-                    },
-                    child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          AnimatedScale(
-                            scale: onglet == i ? 1.3 : 1.0,
-                            duration: const Duration(milliseconds: 350),
-                            curve: Curves.easeOutBack,
-                            child: icone(icones[i], 34),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(titres[i],
-                              style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: onglet == i
-                                      ? FontWeight.w900
-                                      : FontWeight.w600,
-                                  color: const Color(0xFF6A3A14))),
-                        ]),
-                  ),
-                ),
-            ]),
-          ),
-        ),
-      );
 
   @override
   Widget build(BuildContext context) {
+    final taille = MediaQuery.of(context).size;
+    final sorte = sorteDe(niveauActuel);
+    final (etape, suivante, part) = evolution();
     return Scaffold(
-      backgroundColor: const Color(0xFFFFEBC0),
-      body: onglet == 2
-          ? LayoutBuilder(
-              builder: (context, c) => AnimatedBuilder(
-                animation: Listenable.merge([horloge, entree]),
-                builder: (context, _) => scene(c.maxWidth, c.maxHeight),
+      body: AnimatedBuilder(
+        animation: horloge,
+        builder: (context, _) {
+          // le loup saute tout seul de temps en temps
+          final u = (t - saut) < .6 ? (t - saut) / .6 : ((t % 6) < .5 ? (t % 6) / .5 : 1.0);
+          final bond = u < 1 ? sin(u * pi) : 0.0;
+          coeurs.removeWhere((c) => t - c > 1.4);
+          return Stack(fit: StackFit.expand, children: [
+            Image.asset('${dossier}accueil.webp', fit: BoxFit.cover),
+            CustomPaint(painter: Nuages(t)),
+            // le logo flotte en haut
+            Positioned(
+              top: taille.height * .06 + sin(t * 1.4) * 5,
+              left: taille.width * .08,
+              right: taille.width * .08,
+              child: Image.asset('${dossier}logo_skyhowl.webp'),
+            ),
+            // le loup blanc, au milieu de l'herbe
+            Positioned(
+              left: 0,
+              right: 0,
+              top: taille.height * .5 - bond * 40,
+              child: Center(
+                child: GestureDetector(
+                  onTap: caresser,
+                  child: Transform.scale(
+                    scaleY: 1 + sin(t * 2.6) * .015 - bond * .04,
+                    scaleX: 1 - sin(t * 2.6) * .01 + bond * .03,
+                    alignment: Alignment.bottomCenter,
+                    child: Image.asset('$dossier${imageHeros(niveauActuel)}.webp',
+                        height: taille.height * .26),
+                  ),
+                ),
               ),
-            )
-          : Center(
+            ),
+            for (final c in coeurs)
+              Positioned(
+                left: taille.width * .5 + sin((t - c) * 6 + c) * 30 - 14,
+                top: taille.height * .5 - (t - c) * 90,
+                child: Opacity(
+                  opacity: (1 - (t - c) / 1.4).clamp(0.0, 1.0),
+                  child: const Icon(Icons.favorite,
+                      color: Color(0xFFFF4D7A), size: 28),
+                ),
+              ),
+            // le pseudo du joueur
+            Positioned(
+              top: MediaQuery.of(context).padding.top + 10,
+              left: 12,
+              child: Container(
+                padding: const EdgeInsets.fromLTRB(4, 4, 14, 4),
+                decoration: BoxDecoration(
+                  color: const Color(0xAA0E2A66),
+                  borderRadius: BorderRadius.circular(22),
+                  border: Border.all(color: const Color(0xFFFFE37A), width: 2),
+                ),
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  CircleAvatar(
+                    radius: 16,
+                    backgroundColor: const Color(0xFF8FD3FF),
+                    backgroundImage: AssetImage('${dossier}v_loup.webp'),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(pseudo, style: texteBouton.copyWith(fontSize: 14)),
+                ]),
+              ),
+            ),
+            // l'evolution du loup et le bouton jouer
+            Positioned(
+              left: 24,
+              right: 24,
+              bottom: MediaQuery.of(context).padding.bottom + 26,
               child: Column(mainAxisSize: MainAxisSize.min, children: [
-                icone(icones[onglet], 130),
-                const SizedBox(height: 14),
-                Text('${titres[onglet]} : bientôt',
-                    style: const TextStyle(
-                        fontSize: 22,
-                        fontWeight: FontWeight.w800,
-                        color: Color(0xFF6A3A14))),
+                Container(
+                  padding: const EdgeInsets.fromLTRB(14, 8, 14, 10),
+                  decoration: BoxDecoration(
+                    color: const Color(0xCC0E2A66),
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(color: const Color(0x88FFFFFF), width: 1.5),
+                  ),
+                  child: Column(children: [
+                    Text(etape, style: texteBouton.copyWith(fontSize: 16)),
+                    const SizedBox(height: 6),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(6),
+                      child: LinearProgressIndicator(
+                        value: part.clamp(0.0, 1.0),
+                        minHeight: 10,
+                        backgroundColor: const Color(0x44FFFFFF),
+                        valueColor:
+                            const AlwaysStoppedAnimation(Color(0xFFFFC83A)),
+                      ),
+                    ),
+                    if (suivante.isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Text(suivante,
+                          style: const TextStyle(
+                              color: Color(0xFFDDF0FF), fontSize: 12)),
+                    ],
+                  ]),
+                ),
+                const SizedBox(height: 16),
+                Transform.scale(
+                  scale: 1 + sin(t * 3) * .03,
+                  child: Bouton3D(
+                    haut: sorte >= difficile
+                        ? (sorte == tresDifficile
+                            ? const Color(0xFFC08CFF)
+                            : const Color(0xFFFF8A7A))
+                        : const Color(0xFFFFE37A),
+                    bas: sorte >= difficile
+                        ? (sorte == tresDifficile
+                            ? const Color(0xFF6D28D9)
+                            : const Color(0xFFC62828))
+                        : const Color(0xFFF59E0B),
+                    rayon: 34,
+                    marge:
+                        const EdgeInsets.symmetric(horizontal: 54, vertical: 12),
+                    action: jouer,
+                    enfant: Column(mainAxisSize: MainAxisSize.min, children: [
+                      if (sorte >= difficile)
+                        Text(
+                            sorte == tresDifficile
+                                ? 'TRÈS DIFFICILE'
+                                : 'DIFFICILE',
+                            style: texteBouton.copyWith(
+                                fontSize: 12, letterSpacing: 1.5)),
+                      Text('JOUER',
+                          style: texteBouton.copyWith(
+                              fontSize: 32, height: 1.05, letterSpacing: 2)),
+                      Text('Niveau $niveauActuel',
+                          style: texteBouton.copyWith(fontSize: 15)),
+                    ]),
+                  ),
+                ),
               ]),
             ),
-      bottomNavigationBar: barre(),
+          ]);
+        },
+      ),
     );
   }
 }
 
-// l'image est posee sur un filet : bouger le filet fait bouger le personnage
-class Vivant extends CustomPainter {
-  final ui.Image image;
-  final Mouvement? bouge;
-  final List<Oeil> fermes;
-  final Color paupiere;
-  Vivant(this.image, this.bouge, this.fermes, this.paupiere);
-
-  Offset place(double u, double v, Size size) {
-    final d = bouge?.call(u, v) ?? Offset.zero;
-    return Offset((u + d.dx) * size.width, (v + d.dy) * size.height);
-  }
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    const n = 24;
-    final points = <Offset>[], texture = <Offset>[];
-    final indices = <int>[];
-    for (var j = 0; j <= n; j++) {
-      for (var i = 0; i <= n; i++) {
-        final u = i / n, v = j / n;
-        points.add(place(u, v, size));
-        texture.add(Offset(u * image.width, v * image.height));
-        if (i < n && j < n) {
-          final a = j * (n + 1) + i, b = a + n + 1;
-          indices.addAll([a, a + 1, b, a + 1, b + 1, b]);
-        }
-      }
-    }
-    canvas.drawVertices(
-      ui.Vertices(ui.VertexMode.triangles, points,
-          textureCoordinates: texture, indices: indices),
-      BlendMode.srcOver,
-      Paint()
-        ..shader = ui.ImageShader(image, TileMode.clamp, TileMode.clamp,
-            Matrix4.identity().storage,
-            filterQuality: FilterQuality.medium),
-    );
-    for (final o in fermes) {
-      final c = place(o.u, o.v, size);
-      final a = place(o.u + o.ru, o.v, size) - c;
-      canvas.save();
-      canvas.translate(c.dx, c.dy);
-      canvas.rotate(atan2(a.dy, a.dx));
-      final r = Rect.fromCenter(
-          center: Offset.zero,
-          width: o.ru * 2 * size.width,
-          height: o.rv * 2 * size.height);
-      canvas.drawOval(r, Paint()..color = paupiere);
-      canvas.drawArc(
-          r.deflate(r.width * .08),
-          .35,
-          pi - .7,
-          false,
-          Paint()
-            ..color = const Color(0xFF4A2410)
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = r.width * .11
-            ..strokeCap = StrokeCap.round);
-      canvas.restore();
-    }
-  }
-
-  @override
-  bool shouldRepaint(Vivant oldDelegate) => true;
-}
-
-class Papillons extends CustomPainter {
-  final double t;
-  Papillons(this.t);
-
-  @override
-  void paint(Canvas canvas, Size s) {
-    const teintes = [Color(0xFFFF6FA5), Color(0xFFFFE14A), Color(0xFF8E7CFF)];
-    for (var i = 0; i < 3; i++) {
-      final k = t * (.23 + i * .05) + i * 2.1;
-      final p = Offset(s.width * (.5 + .42 * sin(k * 1.3)),
-          s.height * (.62 + .16 * sin(k * 2.1 + i)) + sin(t * 7 + i) * 6);
-      final ouvre = .25 + .75 * sin(t * 14 + i).abs();
-      canvas.save();
-      canvas.translate(p.dx, p.dy);
-      canvas.rotate(sin(k * 3) * .4);
-      final aile = Paint()..color = teintes[i];
-      for (final sens in [-1.0, 1.0]) {
-        canvas.drawOval(
-            Rect.fromCenter(
-                center: Offset(sens * 7 * ouvre, -4),
-                width: 14 * ouvre,
-                height: 13),
-            aile);
-        canvas.drawOval(
-            Rect.fromCenter(
-                center: Offset(sens * 5 * ouvre, 5),
-                width: 10 * ouvre,
-                height: 9),
-            aile);
-      }
-      canvas.drawLine(
-          const Offset(0, -7),
-          const Offset(0, 8),
-          Paint()
-            ..color = const Color(0xFF4A2410)
-            ..strokeWidth = 2.5
-            ..strokeCap = StrokeCap.round);
-      canvas.restore();
-    }
-  }
-
-  @override
-  bool shouldRepaint(Papillons oldDelegate) => true;
-}
-
+// de petits nuages qui passent devant l'ile
 class Nuages extends CustomPainter {
   final double t;
   Nuages(this.t);
 
   @override
-  void paint(Canvas canvas, Size s) {
-    final blanc = Paint()..color = const Color(0x99FFFFFF);
-    for (var i = 0; i < 3; i++) {
-      final x = (t * (8 + i * 5) + i * 170) % (s.width + 160) - 80;
-      final y = 90.0 + i * 60;
-      canvas.drawPath(
-        Path()
-          ..addOval(
-              Rect.fromCenter(center: Offset(x, y), width: 100, height: 30))
-          ..addOval(
-              Rect.fromCircle(center: Offset(x - 14, y - 10), radius: 20))
-          ..addOval(
-              Rect.fromCircle(center: Offset(x + 18, y - 6), radius: 15)),
-        blanc,
-      );
+  void paint(Canvas c, Size s) {
+    for (var i = 0; i < 4; i++) {
+      final x = (i * s.width * .45 + t * (10 + i * 4)) % (s.width + 300) - 150;
+      final y = s.height * (.3 + i * .12);
+      final p = Paint()
+        ..color = const Color(0x55FFFFFF)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 12);
+      for (var j = 0; j < 3; j++) {
+        c.drawCircle(Offset(x + j * 40, y - (j == 1 ? 16 : 0)), 34, p);
+      }
     }
   }
 
   @override
-  bool shouldRepaint(Nuages oldDelegate) => true;
-}
-
-class Reflet extends StatelessWidget {
-  final double t;
-  final Widget enfant;
-  const Reflet(this.t, this.enfant, {super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    final x = t * 4 - 2;
-    return ShaderMask(
-      blendMode: BlendMode.srcATop,
-      shaderCallback: (zone) => LinearGradient(
-        begin: Alignment(x - 0.3, -0.3),
-        end: Alignment(x + 0.3, 0.3),
-        colors: const [
-          Color(0x00FFFFFF),
-          Color(0x99FFFFFF),
-          Color(0x00FFFFFF)
-        ],
-      ).createShader(zone),
-      child: enfant,
-    );
-  }
+  bool shouldRepaint(Nuages old) => true;
 }

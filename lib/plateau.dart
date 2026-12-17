@@ -6,10 +6,12 @@ import 'package:flutter/services.dart';
 import 'art.dart';
 import 'jeu.dart';
 
-const planches = ['a_mouton', 'a_poule', 'a_cochon', 'a_lapin'];
+// les animaux vus de dessus, la tete en haut (dans l'ordre des especes)
+const vues = ['v_mouton', 'v_poussin', 'v_cochon', 'v_lapin', 'v_loup'];
 
 const imagesJeu = [
-  'a_mouton', 'a_poule', 'a_cochon', 'a_lapin', 'd_foin', 'd_poussiere',
+  'v_mouton', 'v_poussin', 'v_cochon', 'v_lapin', 'v_loup', 'd_foin',
+  'd_poussiere',
   'feuille', 'i_etoile', 'h_loup1', 'h_loup2', 'h_loup3', 'h_loup4', 'ile1',
   'ile2',
 ];
@@ -99,12 +101,8 @@ class Geo {
   Offset corps(Bete b, Offset tete) => b.longueur == 1
       ? tete
       : tete - Offset(pasX[b.dir].toDouble(), pasY[b.dir].toDouble()) * (s * .5);
-  double tBete(Bete b) => s *
-      (b.espece == heros
-          ? 1.75
-          : b.longueur == 1
-              ? 1.85
-              : 2.37);
+  // la longueur de l'image a l'ecran
+  double tBete(Bete b) => s * const [2.05, 1.08, 2.05, 1.22, 1.3][b.espece];
 
   int proche(Offset o) {
     var meilleur = 0;
@@ -140,9 +138,12 @@ class Acteur {
   Offset p;
   double taille;
   int dir;
+  double angle;
   double dist = 0, v = 0;
   final file = <(Offset, double)>[];
-  Acteur(this.b, this.p, this.taille) : dir = b.dir;
+  Acteur(this.b, this.p, this.taille)
+      : dir = b.dir,
+        angle = b.dir * pi / 2;
 
   bool get marche => file.isNotEmpty;
 
@@ -170,6 +171,15 @@ class Acteur {
         dir = d.dx.abs() > d.dy.abs()
             ? (d.dx > 0 ? 1 : 3)
             : (d.dy > 0 ? 2 : 0);
+        // il tourne en douceur dans le sens de sa course
+        var ecart = atan2(d.dx, -d.dy) - angle;
+        while (ecart > pi) {
+          ecart -= 2 * pi;
+        }
+        while (ecart < -pi) {
+          ecart += 2 * pi;
+        }
+        angle += ecart * min(1.0, dt * 16);
       }
       if (l <= reste) {
         p = o;
@@ -487,7 +497,7 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
   // du plateau jusqu'a la maison : tout droit, la piste, puis la porte
   List<(Offset, double)> trajet(Bete b, Offset tete) {
     final g = geo!;
-    final gros = g.tBete(b) * (b.espece == heros ? 1.3 : 1);
+    final gros = g.tBete(b);
     final q = g.corps(b, tete);
     final d = b.dir;
     final p = g.piste;
@@ -723,6 +733,7 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
     if (!mounted || m != manche) return;
     setState(() {
       niveauActuel++;
+      sauver();
       charger();
     });
     annoncer();
@@ -740,8 +751,8 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
     };
     final message = messages[niveauActuel];
     if (message == null || !mounted) return;
-    const planchesMsg = {3: 'a_poule', 8: 'a_cochon', 10: 'a_lapin'};
-    final planche = planchesMsg[niveauActuel];
+    const vuesMsg = {3: 'v_poussin', 8: 'v_cochon', 10: 'v_lapin'};
+    final image = vuesMsg[niveauActuel] ?? 'v_mouton';
     panneau<void>(
       context,
       niveauActuel == 1 ? 'Comment jouer' : 'Nouveau !',
@@ -751,7 +762,7 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
         else if (niveauActuel == 5)
           Image.asset('${dossier}d_foin.webp', height: 90)
         else
-          Vignette(planche ?? 'a_mouton', taille: 120),
+          Image.asset('$dossier$image.webp', height: 110),
         const SizedBox(height: 6),
         Text(message,
             textAlign: TextAlign.center, style: const TextStyle(fontSize: 17)),
@@ -771,6 +782,7 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
     setState(() {
       niveauActuel = etapes.firstWhere((e) => e > niveauActuel,
           orElse: () => niveauActuel + 10);
+      sauver();
       charger();
     });
     annoncer();
@@ -971,148 +983,97 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
         alerte ? const Color(0xFFFF5A4E) : Colors.white);
   }
 
+  // un animal vu de dessus : l'image a la tete en haut, on la fait tourner
+  void vue(Canvas c, int espece, Offset centre, double angle, double long,
+      {double sx = 1, double sy = 1, double alpha = 1}) {
+    final nom = vues[espece];
+    final im = art[nom]!;
+    final larg = long * im.width / im.height;
+    c.save();
+    c.translate(centre.dx, centre.dy);
+    c.rotate(angle);
+    c.scale(sx, sy);
+    poserImage(c, nom,
+        Rect.fromCenter(center: Offset.zero, width: larg, height: long),
+        alpha: alpha);
+    c.restore();
+  }
+
   void dessinerBete(Canvas c, Geo g, Bete b) {
     final tete = teteLocale(b);
-    final base = g.ecran(g.corps(b, tete)) +
-        Offset(((b.depart * 37) % 9 - 4).toDouble(),
-                ((b.depart * 61) % 9 - 4).toDouble()) *
-            (g.s * .008);
+    final base = g.ecran(g.corps(b, tete));
     final gl = glisses[b.id];
     final phase = (b.id * 1.37) % 3.7;
+    // ils tombent du ciel au debut du niveau
     final arrivee =
-        ((t - debut - (b.id % 31) * .02) / .45).clamp(0.0, 1.0);
-    var o = Offset(0, -(1 - Curves.easeOutBack.transform(arrivee)) * g.s * 1.3);
-    var angle = penche;
-    var etire = 1 + .02 * sin(t * 2.4 + phase);
-    var large = 1.0;
+        ((t - debut - (b.id % 31) * .02) / .4).clamp(0.0, 1.0);
+    final chute = 1 + (1 - Curves.easeOutBack.transform(arrivee)) * .6;
+    var angle = b.dir * pi / 2;
+    var sx = 1.0, sy = 1 + .02 * sin(t * 2.4 + phase);
+    // de temps en temps, il tourne la tete
+    final v = (t + b.id * 2.3) % 9;
+    if (v < .7 && gl == null) angle += sin(v / .7 * pi) * .2 * (b.id.isEven ? 1 : -1);
     final choc = chocs[b.id];
     if (choc != null) {
-      // ecrase contre l'obstacle
       final k = sin(choc / .16 * pi);
-      etire -= .12 * k;
-      large += .1 * k;
+      sy -= .16 * k;
+      sx += .1 * k;
     }
     final bq = bouscules[b.id];
     if (bq != null && t >= bq) {
       final k = (t - bq) / .35;
-      angle += sin(k * pi * 5) * .16 * (1 - k);
-      etire -= .08 * sin(k * pi) * (1 - k);
+      angle += sin(k * pi * 5) * .18 * (1 - k);
+      sy -= .08 * sin(k * pi) * (1 - k);
     }
     if (gl != null) {
       if (t < gl.debut) {
         // il se ramasse avant de foncer
-        final k = (gl.debut - t) / .05;
-        etire -= .12 * (1 - k);
-        large += .08 * (1 - k);
+        final k = 1 - (gl.debut - t) / .05;
+        sy -= .14 * k;
+        sx += .08 * k;
       } else {
-        etire += .1;
-        large -= .05;
+        final pas = (t - gl.debut) / .05;
+        angle += sin(pas * pi) * .1;
+        sy += .1;
+        sx -= .05;
       }
     }
     if (secoue == b.id && tSecoue > 0) {
       final k = (.45 - tSecoue) / .45;
-      angle += sin(k * pi * 6) * .22 * (1 - k);
+      angle += sin(k * pi * 6) * .25 * (1 - k);
     } else if (b.espece == lapin && gl == null) {
-      // les oreilles du peureux tremblent
-      angle += sin(t * 31 + phase) * .025;
+      // le peureux tremble
+      angle += sin(t * 31 + phase) * .03;
     }
-    var pose = (t + phase) % 3.7 < .15 ? 1 : 0;
-    if (gl != null) {
-      final pas = ((t - gl.debut) / .045).floor();
-      pose = t < gl.debut ? 0 : 2 + pas % 2;
-    }
-    var saut = 0.0;
-    final u = (t + b.id * 2.9) % (b.espece == poussin ? 7.0 : 29.0);
-    if (gl == null && u < .45) saut = sin(u / .45 * pi) * g.s * .14;
+    var gros = 1.0;
+    final u = (t + b.id * 2.9) % (b.espece == poussin ? 6.0 : 23.0);
+    if (gl == null && u < .4) gros += sin(u / .4 * pi) * .12;
     if (tRouge > 0 && sin(tRouge * 18) > 0) {
-      c.drawCircle(base, g.tBete(b) * .42,
+      c.drawCircle(base, g.tBete(b) * .45,
           Paint()..color = const Color(0x88FF2020));
     }
-    final taille = g.tBete(b);
-    if (b.espece == heros) {
-      dessinerHeros(c, g, b, base + o - Offset(0, saut), taille, arrivee);
-      return;
-    }
-    penchant(c, base + o - Offset(0, saut), angle, () {
-      c.scale(large, 1);
-      poserAnimal(c, planches[b.espece], pose, b.dir, Offset.zero, taille,
-          alpha: arrivee, etire: etire);
-    });
+    vue(c, b.espece, base, angle, g.tBete(b) * chute * gros,
+        sx: sx, sy: sy, alpha: arrivee);
+    if (b.espece == heros) dessinerBombe(c, g, b, base, g.tBete(b));
   }
 
-  // le petit loup, sa fleche de direction et sa bombe
-  void dessinerHeros(Canvas c, Geo g, Bete b, Offset p, double taille,
-      double alpha) {
-    final d = g.tourner(Offset(pasX[b.dir].toDouble(), pasY[b.dir].toDouble()));
-    // la fleche doree sous ses pattes
-    final pointe = p + d * (taille * .62);
-    final cote = Offset(-d.dy, d.dx);
-    final fleche = Path()
-      ..moveTo(pointe.dx, pointe.dy)
-      ..lineTo((pointe - d * (taille * .3) + cote * (taille * .2)).dx,
-          (pointe - d * (taille * .3) + cote * (taille * .2)).dy)
-      ..lineTo((pointe - d * (taille * .3) - cote * (taille * .2)).dx,
-          (pointe - d * (taille * .3) - cote * (taille * .2)).dy)
-      ..close();
-    c.drawPath(fleche, Paint()..color = const Color(0xFF7A3E12));
-    c.drawPath(
-        fleche.shift(Offset(0, -taille * .03)),
-        Paint()..color = const Color(0xFFFFC83A));
-    c.drawOval(
-        Rect.fromCenter(
-            center: p + Offset(0, taille * .3),
-            width: taille * .7,
-            height: taille * .22),
-        Paint()..color = const Color(0x44000000));
-    final nom = imageHeros(niveauActuel);
-    final im = art[nom]!;
-    final haut = taille * 1.05;
-    final respire = 1 + .03 * sin(t * 3);
-    poserImage(
-        c,
-        nom,
-        Rect.fromCenter(
-            center: p - Offset(0, haut * .2),
-            width: haut * im.width / im.height,
-            height: haut * respire),
-        alpha: alpha);
+  // la bombe du petit loup, avec son compteur
+  void dessinerBombe(Canvas c, Geo g, Bete b, Offset p, double taille) {
+    final o = p + Offset(taille * .45, -taille * .42);
     if (b.chrono) {
       final r = resteChrono.ceil().clamp(0, 999);
-      bombe(c, p + Offset(taille * .42, -taille * .55), taille * .27, '$r',
-          r <= 10);
+      bombe(c, o, g.s * .42, '$r', r <= 10);
     } else {
       final r = max(0, b.bombe! - etat.coups);
-      bombe(c, p + Offset(taille * .42, -taille * .55), taille * .27, '$r',
-          r <= 2);
+      bombe(c, o, g.s * .42, '$r', r <= 2);
     }
   }
 
   void enCourse(Canvas c, Geo g, Acteur a) {
-    final pas = a.dist / (g.s * .22);
-    final pose = 2 + pas.floor() % 2;
-    final saut = sin(pas * pi).abs() * a.taille * .09;
-    final balance = sin(pas * pi) * .07;
-    if (a.b.espece == heros) {
-      final im = art[imageHeros(niveauActuel)]!;
-      poserImage(
-          c,
-          imageHeros(niveauActuel),
-          Rect.fromCenter(
-              center: a.p - Offset(0, saut + a.taille * .2),
-              width: a.taille * im.width / im.height,
-              height: a.taille));
-      return;
-    }
-    c.drawOval(
-        Rect.fromCenter(
-            center: a.p + Offset(0, a.taille * .18),
-            width: a.taille * .55,
-            height: a.taille * .18),
-        Paint()..color = const Color(0x33000000));
-    penchant(c, a.p - Offset(0, saut), penche + balance, () {
-      poserAnimal(c, planches[a.b.espece], pose, a.dir, Offset.zero, a.taille,
-          etire: 1.06);
-    });
+    final pas = a.dist / (g.s * .28);
+    final k = sin(pas * pi);
+    vue(c, a.b.espece, a.p, a.angle + k * .14, a.taille * (1 + k.abs() * .07),
+        sx: 1 - k.abs() * .05, sy: 1.06);
   }
 
   void peindre(Canvas c, Size taille) {
@@ -1214,7 +1175,7 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
         Positioned.fill(
           child: DecoratedBox(
             decoration: BoxDecoration(
-                color: const Color(0x99401E00),
+                color: const Color(0x66001040),
                 borderRadius: BorderRadius.circular(8)),
           ),
         ),
@@ -1244,8 +1205,8 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
       padding: const EdgeInsets.fromLTRB(10, 6, 10, 8),
       child: Row(children: [
         Bouton3D(
-          haut: const Color(0xFFD99155),
-          bas: const Color(0xFF8C4F22),
+          haut: const Color(0xFF6CC6FF),
+          bas: const Color(0xFF1668C9),
           marge: const EdgeInsets.all(6),
           action: () => Navigator.pop(context),
           enfant: icone('retour', 26),
@@ -1265,10 +1226,10 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
                           ? const [Color(0xFFB06BFF), Color(0xFF5B21B6)]
                           : dur
                               ? const [Color(0xFFFF7A6B), Color(0xFFB3261E)]
-                              : const [Color(0xFFD99155), Color(0xFF8C4F22)]),
+                              : const [Color(0xFF6CC6FF), Color(0xFF1668C9)]),
                   borderRadius: BorderRadius.circular(18),
                   border:
-                      Border.all(color: const Color(0xFFFFE3A0), width: 2.5),
+                      Border.all(color: const Color(0xFFFFE37A), width: 2.5),
                   boxShadow: const [
                     BoxShadow(color: Color(0x66000000), offset: Offset(0, 4))
                   ],
@@ -1302,7 +1263,7 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
         marge: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
         action: action,
         enfant: Row(mainAxisSize: MainAxisSize.min, children: [
-          icone(ic, 26),
+          Image.asset('$dossier$ic.webp', width: 28, height: 28),
           const SizedBox(width: 6),
           Text(texte, style: texteBouton),
         ]),
@@ -1344,7 +1305,7 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
                         fit: BoxFit.scaleDown,
                         child: Row(mainAxisSize: MainAxisSize.min, children: [
                           bouton(
-                              'annuler',
+                              'i2_retour',
                               'Annuler',
                               const Color(0xFF6CC6FF),
                               const Color(0xFF1668C9),
@@ -1353,7 +1314,7 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
                                   : () => setState(revenir)),
                           const SizedBox(width: 14),
                           bouton(
-                              'rejouer',
+                              'i_rejouer',
                               'Recommencer',
                               const Color(0xFFFFB74D),
                               const Color(0xFFE06A12),
