@@ -1,4 +1,4 @@
-name: APK HAFO
+name: APK Skyhowl
 on:
   push:
     branches: [main]
@@ -17,10 +17,10 @@ jobs:
           channel: stable
       - run: flutter create --platforms=android --org com.kounadia --project-name hafo .
       - run: cp -r icone/res/. android/app/src/main/res/
-      - run: sed -i 's/android:label="hafo"/android:label="HAFO"/' android/app/src/main/AndroidManifest.xml
+      - run: sed -i 's/android:label="hafo"/android:label="Skyhowl"/' android/app/src/main/AndroidManifest.xml
       - run: flutter pub get
       - run: flutter build apk --release
       - uses: actions/upload-artifact@v6
         with:
-          name: HAFO-apk
+          name: Skyhowl-apk
           path: build/app/outputs/flutter-apk/app-release.apk
