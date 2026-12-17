@@ -138,6 +138,8 @@ class _AventureState extends State<Aventure>
   late final Ticker horloge;
   // le plateau a l'ecran
   double ox = 0, oy = 0, c = 40;
+  // les bords du plateau dessine (en cases)
+  int bx0 = 0, by0 = 0, bx1 = 8, by1 = 9;
   Size ecran = Size.zero;
 
   @override
@@ -964,7 +966,7 @@ class _AventureState extends State<Aventure>
     tp.paint(cv, p - Offset(tp.width / 2, tp.height / 2));
   }
 
-  // un fond simple et sombre : les animaux ressortent
+  // le decor de la ferme ; le plateau, lui, reste sombre
   String get fond => const ['f_ferme', 'f_verger', 'f_soir'][(niveauActuel - 1) ~/ 15 % 3];
 
   void peindre(Canvas cv, Size taille) {
@@ -1057,8 +1059,8 @@ class _AventureState extends State<Aventure>
     final w = niv.w;
     // les animaux qui arrivent du ciel restent dans le cadre
     cv.save();
-    cv.clipRect(Rect.fromLTWH(
-        ox - c * .1, oy - c * .1, w * c + c * .2, niv.h * c + c * .2));
+    cv.clipRect(Rect.fromLTRB(ox + bx0 * c - c * .1, oy + by0 * c - c * .1,
+        ox + (bx1 + 1) * c + c * .1, oy + (by1 + 1) * c + c * .1));
     final ind = indice;
     for (var i = 0; i < w * niv.h; i++) {
       final q = g.p[i];
@@ -1244,8 +1246,12 @@ class _AventureState extends State<Aventure>
         case rayeV:
           // l'avion traverse la ligne et laisse une trainee
           final horizontal = r.sorte == rayeH;
-          final debut = horizontal ? Offset(ox - c, r.o.dy) : Offset(r.o.dx, oy + niv.h * c + c);
-          final fin = horizontal ? Offset(ox + niv.w * c + c, r.o.dy) : Offset(r.o.dx, oy - c);
+          final debut = horizontal
+              ? Offset(ox + bx0 * c - c, r.o.dy)
+              : Offset(r.o.dx, oy + (by1 + 1) * c + c);
+          final fin = horizontal
+              ? Offset(ox + (bx1 + 1) * c + c, r.o.dy)
+              : Offset(r.o.dx, oy + by0 * c - c);
           final p = Offset.lerp(debut, fin, Curves.easeInOut.transform(k))!;
           cv.drawLine(
               debut,
@@ -1676,10 +1682,26 @@ class _AventureState extends State<Aventure>
               ecran = Size(k.maxWidth, k.maxHeight);
               final pad = MediaQuery.of(context).padding;
               final haut = pad.top + 84, basH = pad.bottom + 104;
-              c = min((ecran.width - 22) / niv.w,
-                  (ecran.height - haut - basH) / niv.h);
-              ox = (ecran.width - c * niv.w) / 2;
-              oy = haut + (ecran.height - haut - basH - c * niv.h) / 2;
+              // on cadre sur les cases utilisees : un plateau etroit
+              // a de plus grandes cases
+              bx0 = niv.w;
+              by0 = niv.h;
+              bx1 = 0;
+              by1 = 0;
+              for (var i = 0; i < niv.w * niv.h; i++) {
+                if (!niv.forme[i]) continue;
+                bx0 = min(bx0, i % niv.w);
+                bx1 = max(bx1, i % niv.w);
+                by0 = min(by0, i ~/ niv.w);
+                by1 = max(by1, i ~/ niv.w);
+              }
+              final bw = bx1 - bx0 + 1, bh = by1 - by0 + 1;
+              c = min(
+                  min((ecran.width - 22) / bw,
+                      (ecran.height - haut - basH) / bh),
+                  ecran.width / 7.4);
+              ox = (ecran.width - c * bw) / 2 - bx0 * c;
+              oy = haut + (ecran.height - haut - basH - c * bh) / 2 - by0 * c;
               return Stack(children: [
                 Positioned.fill(
                   child: GestureDetector(

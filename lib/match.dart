@@ -87,12 +87,26 @@ class Grille {
           ..vie = vieObstacles[obst[c] - 1];
       }
     }
+    // un plateau symetrique est rempli en miroir : c'est plus joli
+    var sym = true;
+    for (var c = 0; c < w * h && sym; c++) {
+      if (forme[c] != forme[(c ~/ w) * w + (w - 1 - c % w)]) sym = false;
+    }
     for (var c = 0; c < w * h; c++) {
       if (!forme[c] || p[c] != null) continue;
-      do {
-        p[c] = nouvelle();
-      } while (aligneA(c));
+      final m = (c ~/ w) * w + (w - 1 - c % w);
+      final miroir = sym && m != c && forme[m] && p[m] == null;
+      var essais = 0;
+      while (true) {
+        final q = nouvelle();
+        p[c] = q;
+        if (miroir) p[m] = Piece(prochain++, q.type, aucun);
+        final mauvais = aligneA(c) || (miroir && aligneA(m));
+        if (!mauvais || ++essais > 30) break;
+        if (miroir) p[m] = null;
+      }
     }
+    if ([for (var c = 0; c < w * h; c++) c].any(aligneA)) melanger();
     for (var c = 0; c < w * h; c++) {
       final q = p[c];
       if (prisons[c] > 0 && q != null && q.estAnimal) {
@@ -213,6 +227,10 @@ class Grille {
       do {
         p[c]!.type = couleurs[r.nextInt(couleurs.length)];
       } while (aligneA(c));
+    }
+    // toujours bloque (trop d'obstacles) : un avion apparait
+    if (trouverCoup() == null && cs.isNotEmpty) {
+      p[cs[r.nextInt(cs.length)]]!.special = rayeH;
     }
   }
 
@@ -641,6 +659,182 @@ List<int> placer(Random r, List<bool> forme, int w, int h, int voulu,
   return res;
 }
 
+// des plateaux dessines a la main, symetriques (comme les grands jeux).
+// '#' pas de case, '.' case ; obstacles : b buisson, r rochers, c caisse,
+// R gros rocher ; prisons : o bulle, g glace, h chaines, k cage.
+// Les deux nombres : coups qu'il faut a un joueur moyen (mesures en
+// simulation) pour les obstacles et pour les prisonniers (0 = aucun).
+const modeles = <(String, List<String>, int, int)>[
+  ('jardin', [
+    '###...###',
+    '#.......#',
+    '#.......#',
+    '#hbhbhbh#',
+    '#b.....b#',
+    '#h.....h#',
+    '#b.....b#',
+    '#hbhbhbh#',
+    '#.......#',
+    '###...###',
+  ], 16, 26),
+  ('croix_cages', [
+    '##.....##',
+    '##.....##',
+    '.........',
+    '...kgk...',
+    '...g.g...',
+    '...kgk...',
+    '.........',
+    '##.....##',
+    '##.....##',
+    '##.....##',
+  ], 0, 21),
+  ('bulles_v', [
+    '.........',
+    'o.......o',
+    '.o.....o.',
+    '..o...o..',
+    '...o.o...',
+    '....o....',
+    '.........',
+    '.........',
+    '#.......#',
+    '##.....##',
+  ], 0, 10),
+  ('damier_chaines', [
+    '#.......#',
+    '#.h.h.h.#',
+    '#h.h.h.h#',
+    '#.......#',
+    '#.......#',
+    '#.......#',
+    '#h.h.h.h#',
+    '#.h.h.h.#',
+    '#.......#',
+    '#.......#',
+  ], 0, 26),
+  ('anneau_glace', [
+    '.........',
+    '.ggggggg.',
+    '.g.....g.',
+    '.g.#.#.g.',
+    '.g.....g.',
+    '.g.#.#.g.',
+    '.g.....g.',
+    '.ggggggg.',
+    '.........',
+    '.........',
+  ], 0, 28),
+  ('papillon_bulles', [
+    '..#...#..',
+    '.ooo.ooo.',
+    '.o.o.o.o.',
+    '.ooo.ooo.',
+    '....#....',
+    '....#....',
+    '.........',
+    '.........',
+    '#.......#',
+    '##.....##',
+  ], 0, 19),
+  ('chateau', [
+    '#.#.#.#.#',
+    '.........',
+    '.r.....r.',
+    '.rr...rr.',
+    '..ccccc..',
+    '..c...c..',
+    '.........',
+    '.........',
+    '.........',
+    '.........',
+  ], 9, 0),
+  ('fleurs', [
+    '###...###',
+    '##.....##',
+    '#..b.b..#',
+    '#.b...b.#',
+    '#..b.b..#',
+    '#.......#',
+    '#.......#',
+    '#.b...b.#',
+    '#..b.b..#',
+    '#.......#',
+  ], 5, 0),
+  ('mine', [
+    '.........',
+    'RR.....RR',
+    'Rr.....rR',
+    'r.......r',
+    '.........',
+    '.........',
+    '....#....',
+    '...###...',
+    '..#####..',
+    '.........',
+  ], 21, 0),
+  ('diagonales', [
+    '.........',
+    'c.......c',
+    '.c.....c.',
+    '..c...c..',
+    '...b.b...',
+    '...b.b...',
+    '..c...c..',
+    '.c.....c.',
+    'c.......c',
+    '.........',
+  ], 14, 0),
+  ('escalier', [
+    '####.....',
+    '###......',
+    '##.......',
+    '#..rrr...',
+    '...r.r...',
+    '...rrr..#',
+    '.......##',
+    '......###',
+    '.....####',
+    '.........',
+  ], 6, 0),
+  ('serres', [
+    '#.......#',
+    '#.......#',
+    '#..bbb..#',
+    '#..bkb..#',
+    '#..bbb..#',
+    '#.......#',
+    '#r.....r#',
+    '#.......#',
+    '##.....##',
+    '###...###',
+  ], 6, 0),
+  ('prison_mixte', [
+    '.........',
+    '.k.....k.',
+    '..g...g..',
+    '...h.h...',
+    '....o....',
+    '...h.h...',
+    '..g...g..',
+    '.k.....k.',
+    '.........',
+    '.........',
+  ], 0, 19),
+  ('champs', [
+    '##.....##',
+    '#.......#',
+    '.b.b.b.b.',
+    'b.b.b.b.b',
+    '.........',
+    '.........',
+    'b.b.b.b.b',
+    '.b.b.b.b.',
+    '#.......#',
+    '##.....##',
+  ], 7, 0),
+];
+
 NiveauA fabriquerA(int n) {
   const w = 9, h = 10;
   final r = Random(n * 7919 + 31);
@@ -665,7 +859,23 @@ NiveauA fabriquerA(int n) {
   final couleurs = [
     for (final f in familles.take(nc)) f[r.nextInt(f.length)]
   ];
-  final forme = formeDe(n <= 4 ? 0 : r.nextInt(14), w, h);
+  // un plateau dessine (une fois sur deux a partir du niveau 9)
+  (String, List<String>, int, int)? modele;
+  if (n >= 9 && objectif != Objectif.animaux && r.nextBool()) {
+    final ok = [
+      for (final m in modeles)
+        if ((objectif == Objectif.obstacles ? m.$3 : m.$4) > 0) m
+    ];
+    modele = ok[r.nextInt(ok.length)];
+  } else if (n >= 9 && r.nextInt(3) == 0) {
+    // seulement sa forme, pour liberer des animaux
+    final m = modeles[r.nextInt(modeles.length)];
+    modele = (m.$1, m.$2, 0, 0);
+  }
+  final lignes = modele?.$2;
+  final forme = lignes != null
+      ? [for (final l in lignes) for (var i = 0; i < w; i++) l[i] != '#']
+      : formeDe(n <= 4 ? 0 : r.nextInt(14), w, h);
   final part = forme.where((b) => b).length / 90;
   // vitesse d'un joueur moyen (mesuree en simulation)
   final ppc = const {5: 1971, 6: 1284, 7: 898}[nc]! * part; // points / coup
@@ -678,6 +888,22 @@ NiveauA fabriquerA(int n) {
   final prisons = List<int>.filled(w * h, 0);
   var coups = 20, quantite = 0;
   var cibles = <int>[];
+  final m = modele;
+  if (m != null && (m.$3 > 0 || m.$4 > 0)) {
+    // le plateau dessine : ses obstacles, ses prisonniers, ses coups mesures
+    const lettresObst = 'brcR', lettresPris = 'oghk';
+    for (var c = 0; c < w * h; c++) {
+      final ch = m.$2[c ~/ w][c % w];
+      obst[c] = lettresObst.indexOf(ch) + 1;
+      prisons[c] = lettresPris.indexOf(ch) + 1;
+    }
+    const kt = [.55, .65, .75, .85, .95];
+    final besoin = objectif == Objectif.obstacles ? m.$3 : m.$4;
+    coups = (besoin / kt[sorte]).ceil().clamp(10, 45);
+    quantite = (objectif == Objectif.obstacles ? obst : prisons)
+        .where((x) => x > 0)
+        .length;
+  } else {
   switch (objectif) {
     case Objectif.animaux:
       // liberer tant d'animaux de telle couleur
@@ -720,6 +946,7 @@ NiveauA fabriquerA(int n) {
       final besoin = nc <= 5 ? 4 + .14 * pv : 4 + .3 * pv;
       coups = (besoin / kd).ceil().clamp(10, 40);
       quantite = obst.where((x) => x > 0).length;
+  }
   }
   final base = ppc * coups;
   final etoiles = [0, (base * .55).round(), (base * .8).round()];
