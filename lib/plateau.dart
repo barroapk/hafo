@@ -6,17 +6,23 @@ import 'package:flutter/services.dart';
 import 'art.dart';
 import 'jeu.dart';
 
-const especesNom = ['mouton', 'poule', 'cochon', 'chevre', 'vache'];
-String plancheDe(Bete b) =>
-    b.poids == 2 ? 'a_belier' : 'a_${especesNom[b.espece]}';
+const planches = ['a_mouton', 'a_poule', 'a_cochon', 'a_lapin'];
 
 const imagesJeu = [
-  'a_mouton', 'a_poule', 'a_cochon', 'a_chevre', 'a_vache', 'a_belier',
-  'a_hyene', 'd_grange', 'd_arbre', 'd_sapin', 'd_buisson', 'd_rocher',
-  'd_cloture', 'd_enclos', 'd_poussiere', 'd_herbe', 'd_fleur_b', 'd_fleur_r',
-  'd_fleur_j', 'feuille',
-  'd_enclos_av', 'd_buches', 'd_elephant', 'd_barriere2', 'i_etoile', 'i_zed',
+  'a_mouton', 'a_poule', 'a_cochon', 'a_lapin', 'd_grange', 'd_arbre',
+  'd_sapin', 'd_buisson', 'd_foin', 'd_cloture', 'd_poussiere', 'd_herbe',
+  'd_fleur_b', 'd_fleur_r', 'd_fleur_j', 'feuille', 'd_buches', 'i_etoile',
+  'h_loup1', 'h_loup2', 'h_loup3', 'h_loup4',
 ];
+
+// l'image du heros suit son evolution
+String imageHeros(int n) => n < 60
+    ? 'h_loup1'
+    : n < 150
+        ? 'h_loup2'
+        : n < 500
+            ? 'h_loup3'
+            : 'h_loup4';
 
 // le plateau est legerement penche, comme une vraie ferme vue d'en haut
 const penche = -0.12;
@@ -24,22 +30,20 @@ const penche = -0.12;
 // positions de tout ce qui est a l'ecran
 class Geo {
   final Size taille;
-  final int w, h, places;
-  late final double tw, s, slot, rayon, yEnclos;
+  final int w, h;
+  late final double tw, s, rayon;
   late final Rect plateau, piste, grange; // plateau et piste : avant de pencher
   late final Offset porte, milieu;
   late final List<Offset> tour, allee;
 
-  Geo(this.taille, this.w, this.h, this.places) {
+  Geo(this.taille, this.w, this.h) {
     final l = taille.width, ht = taille.height;
-    slot = min((l - 10) / places, ht * .085);
-    yEnclos = ht - 62 - slot * .56;
-    tw = (l * .062).clamp(19.0, 28.0);
-    final haut = ht * .11;
-    final bas = yEnclos - slot * .66;
+    tw = (l * .055).clamp(16.0, 26.0);
+    final haut = ht * .1;
+    final bas = ht - 84;
     final dispo = bas - haut - 2 * tw;
     final co = cos(penche), si = sin(penche).abs();
-    s = min((l - 1.5 * tw) / (w * co + h * si), dispo / (h * co + w * si));
+    s = min((l - 1.7 * tw) / (w * co + h * si), dispo / (h * co + w * si));
     milieu = Offset(l / 2, haut + tw + dispo / 2);
     plateau = Rect.fromCenter(center: milieu, width: s * w, height: s * h);
     piste = plateau.inflate(tw * .5 + 1);
@@ -84,14 +88,16 @@ class Geo {
   Offset caseLocale(int c) => Offset(
       plateau.left + (c % w + .5) * s, plateau.top + (c ~/ w + .5) * s);
   Offset centre(int c) => ecran(caseLocale(c));
-  // le milieu du corps d'un animal
-  Offset centreBete(Bete b) => (centre(b.cases.first) + centre(b.cases.last)) / 2;
-
-  double xEnclos(double i) =>
-      (taille.width - places * slot) / 2 + slot * (i + .5);
-  double tBete(Bete b) => s * (b.espece == poule ? 1.85 : 2.37);
-  double tEnclos(Bete b) =>
-      slot * (b.espece == poule ? 1.05 : (b.poids == 2 ? 1.38 : 1.26));
+  // le milieu du corps, a partir de la position (locale) de la tete
+  Offset corps(Bete b, Offset tete) => b.longueur == 1
+      ? tete
+      : tete - Offset(pasX[b.dir].toDouble(), pasY[b.dir].toDouble()) * (s * .5);
+  double tBete(Bete b) => s *
+      (b.espece == heros
+          ? 1.75
+          : b.longueur == 1
+              ? 1.85
+              : 2.37);
 
   // le plus court chemin entre deux points en suivant la piste
   List<Offset> surPiste(Offset a, Offset b) {
@@ -120,21 +126,17 @@ class Geo {
     res.add(b);
     return res;
   }
-
-  // le point de la piste juste au-dessus d'un enclos
-  Offset basDePiste(Offset o) => ecran(Offset(
-      local(o).dx.clamp(piste.left + rayon, piste.right - rayon), piste.bottom));
 }
 
-// un animal qui se deplace
+// un animal qui court vers la grange
 class Acteur {
   final Bete b;
   Offset p;
   double taille;
-  int dir = 2, groupe = 0;
-  double dist = 0, v = 0, fete = -1;
+  int dir;
+  double dist = 0, v = 0;
   final file = <(Offset, double)>[];
-  Acteur(this.b, this.p, this.taille);
+  Acteur(this.b, this.p, this.taille) : dir = b.dir;
 
   bool get marche => file.isNotEmpty;
 
@@ -176,8 +178,15 @@ class Acteur {
         reste = 0;
       }
     }
-    if (file.isEmpty) dir = 2;
   }
+}
+
+// un animal qui glisse sur le plateau (avance, ou fait l'aller-retour du lapin)
+class Glisse {
+  final Offset de, a; // positions locales de la tete
+  final double debut, duree;
+  final bool peur;
+  Glisse(this.de, this.a, this.debut, this.duree, this.peur);
 }
 
 // etoiles et confettis
@@ -191,9 +200,9 @@ class Eclat {
 
 class Montee {
   final Offset p;
-  final String? texte; // null = une etoile perdue
+  final String texte;
   double age = 0;
-  Montee(this.p, [this.texte]);
+  Montee(this.p, this.texte);
 }
 
 class Poussiere {
@@ -214,25 +223,26 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
   late Niveau niv;
   late Etat etat;
   final historique = <Etat>[];
-  var etoiles = 3, capacite = 5, manche = 0, groupes = 0;
-  var fini = false, sauveAbri = false, sauveEtoile = false, pret = false;
-  final enclos = <Acteur>[], partants = <Acteur>[], retours = <Acteur>[];
+  var manche = 0, combo = 0;
+  var fini = false, pret = false, secours = false;
+  final coureurs = <Acteur>[]; // animaux sortis, en route vers la grange
+  final glisses = <int, Glisse>{};
+  final chocs = <int, double>{}; // petit ecrasement apres un choc
   final eclats = <Eclat>[];
   final montees = <Montee>[];
   final poussieres = <Poussiere>[];
-  double tRefus = 0, tGrange = 9;
+  double tGrange = 9, tPouss = 0, tBravo = 9, derniereSortie = -99;
+  double tRouge = 0, tBoum = 9;
   String bravo = '';
-  double tBravo = 9, tPouss = 0, dernierTrio = -99;
-  int combo = 0;
-  final reveils = <Bete, double>{};
+  Color bravoCouleur = const Color(0xFFFFDE28);
   final hasard = Random();
-  Bete? secoue;
-  int? gene;
+  int? secoue;
   double tSecoue = 0, t = 0, debut = 0;
-  double? tHyene;
+  double chronoPerdu = 0; // secondes deja passees sur la bombe a chrono
   Geo? geo;
   ui.Picture? fond;
   final vue = ValueNotifier<int>(0);
+  final zoom = TransformationController();
   late final Ticker horloge;
 
   @override
@@ -254,37 +264,51 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
   void dispose() {
     horloge.dispose();
     vue.dispose();
+    zoom.dispose();
     super.dispose();
   }
 
   void charger() {
     manche++;
     niv = fabriquer(niveauActuel);
-    etat = Etat(niv.betes.toSet(), [], Set.of(niv.dormeurs));
+    etat = depart(niv);
     historique.clear();
-    enclos.clear();
-    partants.clear();
-    retours.clear();
+    coureurs.clear();
+    glisses.clear();
+    chocs.clear();
     eclats.clear();
     montees.clear();
     poussieres.clear();
-    tRefus = 0;
     tGrange = 9;
     tBravo = 9;
+    tRouge = 0;
+    tBoum = 9;
     combo = 0;
-    dernierTrio = -99;
-    reveils.clear();
-    etoiles = 3;
-    capacite = 5;
+    derniereSortie = -99;
     secoue = null;
-    gene = null;
-    tHyene = null;
     tSecoue = 0;
     fini = false;
-    sauveAbri = false;
-    sauveEtoile = false;
+    secours = false;
+    chronoPerdu = 0;
     debut = t;
     geo = null;
+    zoom.value = Matrix4.identity();
+    if (niv.sorte >= difficile) {
+      bravo = niv.sorte == tresDifficile ? 'Très difficile !' : 'Difficile !';
+      bravoCouleur = niv.sorte == tresDifficile
+          ? const Color(0xFFC77DFF)
+          : const Color(0xFFFF5A4E);
+      tBravo = -.6;
+    }
+  }
+
+  Bete? get leHeros => herosDe(niv);
+
+  // secondes restantes sur la bombe a chrono
+  double get resteChrono {
+    final h = leHeros;
+    if (h == null || !h.chrono) return 0;
+    return h.bombe! - chronoPerdu;
   }
 
   // ---------- animation, 60 fois par seconde ----------
@@ -293,25 +317,24 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
     final dt = min(maintenant - t, .05);
     t = maintenant;
     if (!pret) return;
-    if (tSecoue > 0) {
-      tSecoue = max(0.0, tSecoue - dt);
-      if (tSecoue == 0) gene = null;
-    }
-    if (tHyene != null) tHyene = tHyene! + dt;
-    reveils.updateAll((_, r) => r - dt);
-    reveils.removeWhere((_, r) => r <= 0);
-    for (final a in [...enclos, ...partants, ...retours]) {
+    if (tSecoue > 0) tSecoue = max(0.0, tSecoue - dt);
+    glisses.removeWhere((id, gl) {
+      if (t < gl.debut + gl.duree) return false;
+      if (!gl.peur) chocs[id] = .16;
+      return true;
+    });
+    chocs.updateAll((_, v) => v - dt);
+    chocs.removeWhere((_, v) => v <= 0);
+    for (final a in coureurs) {
       a.avancer(dt);
     }
-    trios(dt);
-    partants.removeWhere((a) {
+    coureurs.removeWhere((a) {
       if (a.marche) return false;
-      eclater(a.p, 5);
+      eclater(a.p, 4);
       montees.add(Montee(a.p, '+1'));
       tGrange = 0;
       return true;
     });
-    retours.removeWhere((a) => !a.marche);
     for (final e in eclats) {
       e.p += e.v * dt;
       e.v += Offset(0, 420 * dt);
@@ -324,8 +347,20 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
     montees.removeWhere((m) => m.age > 1);
     tBravo += dt;
     tGrange += dt;
-    tRefus = max(0.0, tRefus - dt);
+    tBoum += dt;
+    tRouge = max(0.0, tRouge - dt);
+    // la bombe a chrono
+    final h = leHeros;
+    final devant = ModalRoute.of(context)?.isCurrent ?? true;
+    if (h != null && h.chrono && !fini && devant && etat.pos[h.id] != null) {
+      chronoPerdu += dt;
+      if (resteChrono <= 0) {
+        chronoPerdu = h.bombe!.toDouble();
+        exploser();
+      }
+    }
     soulever(dt);
+    if (!fini && etat.gagne && coureurs.isEmpty) victoire();
     vue.value++;
   }
 
@@ -350,9 +385,11 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
     }
     poussieres.removeWhere((d) => d.vie <= 0);
     tPouss += dt;
-    if (tPouss < .045) return;
+    if (tPouss < .05 || poussieres.length > 80) return;
     tPouss = 0;
-    for (final a in [...enclos, ...partants, ...retours]) {
+    final g = geo;
+    if (g == null) return;
+    for (final a in coureurs) {
       if (!a.marche) continue;
       nuage(
           a.p -
@@ -361,55 +398,9 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
               Offset(0, a.taille * .1),
           a.taille);
     }
-  }
-
-  void feliciter() {
-    combo = t - dernierTrio < 5 ? combo + 1 : 0;
-    dernierTrio = t;
-    const mots = ['Bien !', 'Super !', 'Génial !', 'Incroyable !', 'Champion !'];
-    bravo = mots[min(combo, mots.length - 1)];
-    tBravo = 0;
-  }
-
-  // trois pareils arrives : ils sautent puis partent a la grange
-  void trios(double dt) {
-    final g = geo;
-    if (g == null) return;
-    final numeros = <int>{
-      for (final a in enclos)
-        if (a.groupe > 0) a.groupe
-    };
-    for (final n in numeros) {
-      final trio = enclos.where((a) => a.groupe == n).toList();
-      if (trio.any((a) => a.marche)) continue;
-      if (trio.first.fete < 0) {
-        for (final a in trio) {
-          a.fete = .55;
-          eclater(a.p, 6);
-        }
-        HapticFeedback.lightImpact();
-        feliciter();
-        continue;
-      }
-      for (final a in trio) {
-        a.fete -= dt;
-      }
-      if (trio.first.fete > 0) continue;
-      for (var i = 0; i < trio.length; i++) {
-        final a = trio[i];
-        a.fete = -1;
-        enclos.remove(a);
-        partants.add(a);
-        final bas = g.basDePiste(a.p);
-        final gros = g.tBete(a.b);
-        a.suivre([
-          (bas, gros),
-          for (final o in g.surPiste(bas, g.allee.first)) (o, gros),
-          for (final o in g.allee) (o, gros),
-          (g.porte, gros * .45),
-        ], 1.9 + i * .22);
-      }
-      recaser();
+    for (final e in glisses.entries) {
+      final b = niv.betes[e.key];
+      nuage(g.ecran(g.corps(b, teteLocale(b))), g.tBete(b) * .8);
     }
   }
 
@@ -432,7 +423,7 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
       Color(0xFF80ED99),
       Color(0xFFB15EFF)
     ];
-    for (var i = 0; i < 130; i++) {
+    for (var i = 0; i < 60; i++) {
       final x = hasard.nextDouble() * g.taille.width;
       eclats.add(Eclat(
           Offset(x, g.taille.height * .35),
@@ -444,48 +435,41 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
     }
   }
 
-  // ---------- enclos ----------
-  Offset placeDe(Acteur a) {
-    var k = 0;
-    for (final x in enclos) {
-      if (x == a) break;
-      // un trio qui s'en va ne compte plus pour les nouveaux
-      if (a.groupe == 0 && x.groupe > 0) continue;
-      k += x.b.poids;
-    }
-    final i = min(k + (a.b.poids - 1) / 2, capacite - 1.0);
-    return Offset(geo!.xEnclos(i), geo!.yEnclos);
+  // les sorties rapprochees : Super ! Genial ! Incroyable !
+  void feliciter() {
+    combo = t - derniereSortie < 1.5 ? combo + 1 : 0;
+    derniereSortie = t;
+    if (combo < 2) return;
+    const mots = ['Super !', 'Génial !', 'Incroyable !', 'Champion !'];
+    bravo = mots[min(combo - 2, mots.length - 1)];
+    bravoCouleur = const Color(0xFFFFDE28);
+    tBravo = 0;
   }
 
-  void recaser() {
-    final g = geo;
-    if (g == null) return;
-    for (final a in enclos) {
-      final cible = placeDe(a);
-      final taille = g.tEnclos(a.b);
-      if (a.marche) {
-        a.file.last = (cible, taille);
-      } else if ((a.p - cible).distance > 1) {
-        a.suivre([(cible, taille)], .35);
-      } else {
-        a.taille = taille;
-      }
-    }
-  }
-
-  // du plateau jusqu'a l'enclos : tout droit, la piste, puis la place
-  List<(Offset, double)> trajet(Bete b, Offset fin) {
+  // ---------- positions ----------
+  // la position (locale) de la tete, animation comprise
+  Offset teteLocale(Bete b) {
     final g = geo!;
-    final gros = g.tBete(b);
-    final points = <(Offset, double)>[];
-    var q = g.caseLocale(b.pos);
-    var d = b.dir;
-    if (b.espece == chevre) {
-      // la chevre avance d'une case puis tourne
-      q = g.caseLocale(b.chemin.first);
-      points.add((g.ecran(q), gros));
-      d = (d + 1) % 4;
+    final gl = glisses[b.id];
+    final p = etat.pos[b.id];
+    if (gl == null) return g.caseLocale(p ?? b.depart);
+    final k = ((t - gl.debut) / gl.duree).clamp(0.0, 1.0);
+    if (gl.peur) {
+      // aller vite, puis retour en courant
+      final u = k < .45
+          ? Curves.easeIn.transform(k / .45)
+          : 1 - Curves.easeOut.transform((k - .45) / .55);
+      return Offset.lerp(gl.de, gl.a, u)!;
     }
+    return Offset.lerp(gl.de, gl.a, Curves.easeIn.transform(k))!;
+  }
+
+  // du plateau jusqu'a la grange : tout droit, la piste, puis le chemin
+  List<(Offset, double)> trajet(Bete b, Offset tete) {
+    final g = geo!;
+    final gros = g.tBete(b) * (b.espece == heros ? 1.3 : 1);
+    final q = g.corps(b, tete);
+    final d = b.dir;
     final sortie = g.ecran(d == 0
         ? Offset(q.dx, g.piste.top)
         : d == 1
@@ -493,12 +477,12 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
             : d == 2
                 ? Offset(q.dx, g.piste.bottom)
                 : Offset(g.piste.left, q.dy));
-    points.add((sortie, gros));
-    for (final o in g.surPiste(sortie, g.basDePiste(fin))) {
-      points.add((o, gros));
-    }
-    points.add((fin, g.tEnclos(b)));
-    return points;
+    return [
+      (sortie, gros),
+      for (final o in g.surPiste(sortie, g.allee.first)) (o, gros),
+      for (final o in g.allee) (o, gros),
+      (g.porte, gros * .45),
+    ];
   }
 
   // ---------- jeu ----------
@@ -506,12 +490,14 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
     final g = geo;
     if (fini || !pret || g == null) return;
     final q = g.local(o);
-    if (!g.plateau.inflate(g.s * .4).contains(q)) return;
+    if (!g.plateau.inflate(g.s * .6).contains(q)) return;
     // l'animal dont une case est la plus proche du doigt
     Bete? choisi;
-    var proche = g.s * .95;
-    for (final b in etat.plateau) {
-      for (final c in b.cases) {
+    var proche = g.s * 1.0;
+    for (final b in niv.betes) {
+      final p = etat.pos[b.id];
+      if (p == null) continue;
+      for (final c in casesDe(b, p, niv.w)) {
         final d = (g.caseLocale(c) - q).distance;
         if (d < proche) {
           proche = d;
@@ -522,186 +508,130 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
     if (choisi != null) jouer(choisi);
   }
 
-  // reste-t-il un animal qui peut avancer et entrer dans l'abri ?
-  bool coupPossible() {
-    final pris = <int>{
-      ...niv.rochers,
-      for (final b in etat.plateau) ...b.cases
-    };
-    return etat.plateau.any((b) =>
-        !etat.dormeurs.contains(b) &&
-        occupees(etat.abri) + b.poids <= capacite &&
-        !b.chemin.any(pris.contains));
-  }
-
   void jouer(Bete b) {
     final g = geo!;
-    if (retours.any((a) => a.b == b)) return;
-    if (occupees(etat.abri) + b.poids > capacite) {
-      HapticFeedback.heavyImpact();
-      montees.add(Montee(g.centreBete(b), 'Il faut 2 places libres !'));
+    if (glisses.containsKey(b.id)) return;
+    final coup = essayer(niv, etat, b);
+    if (coup.sorte == Sorte.refus) {
+      // il fait "non" de la tete
+      HapticFeedback.selectionClick();
       setState(() {
-        secoue = b;
-        gene = null;
-        tSecoue = .6;
-        tRefus = 1.2;
+        secoue = b.id;
+        tSecoue = .45;
       });
-      return;
-    }
-    int? obstacle;
-    for (final c in b.chemin) {
-      if (niv.rochers.contains(c) ||
-          etat.plateau.any((a) => a.cases.contains(c))) {
-        obstacle = c;
-        break;
-      }
-    }
-    if (obstacle != null || etat.dormeurs.contains(b)) {
-      HapticFeedback.heavyImpact();
-      montees.add(Montee(g.centreBete(b)));
-      setState(() {
-        etoiles--;
-        secoue = b;
-        tSecoue = .6;
-        gene = obstacle;
-      });
-      if (etoiles == 0) defaite(false);
       return;
     }
     historique.add(etat.copie());
-    HapticFeedback.selectionClick();
-    final meme = etat.abri.where((a) => a.espece == b.espece).length;
-    final dormaient = Set.of(etat.dormeurs);
-    setState(() {
-      secoue = null;
-      gene = null;
-      etat.plateau.remove(b);
-      etat.dormeurs.removeWhere((a) => touche(a, b, niv.w));
-      ranger(etat.abri, b);
-    });
-    for (final d in dormaient) {
-      if (!etat.dormeurs.contains(d) && etat.plateau.contains(d)) {
-        reveils[d] = .7;
-      }
+    final de = g.caseLocale(coup.de), a = g.caseLocale(coup.a);
+    switch (coup.sorte) {
+      case Sorte.sortie:
+        HapticFeedback.selectionClick();
+        final acteur = Acteur(b, g.ecran(g.corps(b, de)), g.tBete(b));
+        final points = trajet(b, de);
+        var long = 0.0;
+        var q = acteur.p;
+        for (final (p, _) in points) {
+          long += (p - q).distance;
+          q = p;
+        }
+        acteur.suivre(points, (long / (g.s * 14)).clamp(.7, 1.5));
+        coureurs.add(acteur);
+        nuage(acteur.p, acteur.taille, 4);
+        feliciter();
+      case Sorte.avance:
+        HapticFeedback.lightImpact();
+        glisses[b.id] = Glisse(de, a, t, .05 + coup.pas * .06, false);
+      case Sorte.peur:
+        HapticFeedback.lightImpact();
+        glisses[b.id] = Glisse(de, a, t, .25 + coup.pas * .1, true);
+        montees.add(Montee(g.ecran(a), '!'));
+      case Sorte.refus:
+        break;
     }
-    nuage(g.centreBete(b), g.tBete(b), 6);
-    final a = Acteur(b, g.centreBete(b), g.tBete(b));
-    enclos.add(a);
-    if (meme == 2) {
-      groupes++;
-      for (final x in enclos) {
-        if (x.b.espece == b.espece && x.groupe == 0) x.groupe = groupes;
-      }
-    }
-    final points = trajet(b, placeDe(a));
-    var long = 0.0;
-    var q = a.p;
-    for (final (p, _) in points) {
-      long += (p - q).distance;
-      q = p;
-    }
-    a.suivre(points, (long / (g.s * 10)).clamp(.8, 1.7));
-    recaser();
-    if (occupees(etat.abri) >= capacite) {
-      defaite(true);
-    } else if (etat.plateau.isEmpty) {
-      victoire();
-    } else if (!coupPossible()) {
-      defaite(true);
+    setState(() => appliquer(etat, b, coup));
+    verifier();
+  }
+
+  void verifier() {
+    if (etat.gagne) return; // la victoire arrive quand tous ont couru
+    if (bombeEclate(niv, etat)) {
+      exploser();
+    } else if (coince(niv, etat)) {
+      perdre('Coincé !', 'Plus aucun animal ne peut avancer.');
     }
   }
 
-  // annuler : l'animal refait le chemin a l'envers
-  void revenir() {
+  void exploser() {
+    if (fini) return;
+    final g = geo;
+    final h = leHeros;
+    if (g != null && h != null) {
+      final p = g.ecran(g.corps(h, teteLocale(h)));
+      eclater(p, 14);
+      nuage(p, g.s * 3, 12);
+    }
+    tBoum = 0;
+    HapticFeedback.heavyImpact();
+    perdre('La bombe a éclaté !', 'Il fallait faire sortir le loup plus vite.');
+  }
+
+  // annuler : on revient au coup d'avant
+  void revenir([int n = 1]) {
     final g = geo;
     if (g == null || historique.isEmpty) return;
-    final avant = historique.removeLast();
-    final rendus = avant.plateau.difference(etat.plateau);
-    final anciens = [...enclos, ...partants];
-    enclos.clear();
-    partants.clear();
-    for (final b in rendus) {
-      final trouves = anciens.where((a) => a.b == b).toList();
-      final a = trouves.isEmpty
-          ? Acteur(b, Offset(g.xEnclos(2), g.yEnclos), g.tEnclos(b))
-          : trouves.first;
-      final inverse = trajet(b, a.p).reversed.map((e) => e.$1).toList();
-      a.fete = -1;
-      a.groupe = 0;
-      a.suivre([
-        for (final o in inverse.skip(1)) (o, g.tBete(b)),
-        (g.centreBete(b), g.tBete(b)),
-      ], .9);
-      retours.add(a);
+    Etat? avant;
+    for (var i = 0; i < n && historique.isNotEmpty; i++) {
+      avant = historique.removeLast();
     }
-    etat = avant;
-    for (final b in etat.abri) {
-      final trouves = anciens.where((a) => a.b == b).toList();
-      final a = trouves.isEmpty
-          ? Acteur(b, Offset(g.xEnclos(0), g.yEnclos), g.tEnclos(b))
-          : trouves.first;
-      a.fete = -1;
-      a.groupe = 0;
-      a.file.clear();
-      enclos.add(a);
-      if (trouves.isEmpty) {
-        a.p = placeDe(a);
-        eclater(a.p, 5);
-      }
+    final av = avant!;
+    for (final b in niv.betes) {
+      final p = av.pos[b.id];
+      if (p != null && p != etat.pos[b.id]) eclater(g.centre(p), 3);
     }
-    recaser();
+    coureurs.removeWhere((a) => av.pos[a.b.id] != null);
+    glisses.clear();
+    etat = av;
     secoue = null;
-    gene = null;
   }
 
-  bool get enMouvement =>
-      partants.isNotEmpty ||
-      retours.isNotEmpty ||
-      enclos.any((a) => a.marche || a.groupe > 0);
-
   Future<void> attendre(int m) async {
-    for (var i = 0; i < 80 && mounted && m == manche && enMouvement; i++) {
+    for (var i = 0;
+        i < 40 && mounted && m == manche && (coureurs.isNotEmpty || glisses.isNotEmpty);
+        i++) {
       await Future.delayed(const Duration(milliseconds: 100));
     }
   }
 
-  Future<void> defaite(bool abriPlein) async {
+  Future<void> perdre(String titre, String texte) async {
     fini = true;
     final m = manche;
+    tRouge = 1.2;
+    HapticFeedback.heavyImpact();
     await attendre(m);
+    await Future.delayed(const Duration(milliseconds: 900));
     if (!mounted || m != manche) return;
-    if (abriPlein) {
-      tHyene = 0;
-      HapticFeedback.heavyImpact();
-    }
-    await Future.delayed(Duration(milliseconds: abriPlein ? 1700 : 700));
-    if (!mounted || m != manche) return;
-    final secours = abriPlein ? !sauveAbri : !sauveEtoile;
+    final h = leHeros;
+    final chrono = h != null && h.chrono && etat.pos[h.id] != null;
     final continuer = await panneau<bool>(
       context,
-      abriPlein ? 'La hyène arrive !' : "Plus d'étoiles !",
+      titre,
       Column(mainAxisSize: MainAxisSize.min, children: [
-        Vignette(abriPlein ? 'a_hyene' : 'a_mouton',
-            pose: abriPlein ? 0 : 1, taille: 130),
-        Text(
-            !abriPlein
-                ? 'Trois erreurs.'
-                : occupees(etat.abri) >= capacite
-                    ? "L'abri est plein."
-                    : 'Le bélier n\'a pas ses 2 places.',
-            style: const TextStyle(fontSize: 17)),
+        Image.asset('${dossier}h_loup1.webp', height: 120),
+        const SizedBox(height: 8),
+        Text(texte,
+            textAlign: TextAlign.center, style: const TextStyle(fontSize: 17)),
       ]),
       (c) => [
         Bouton3D(
           haut: const Color(0xFFFFB74D),
           bas: const Color(0xFFE06A12),
           action: () => Navigator.pop(c, false),
-          enfant: const Text('Recommencer', style: texteBouton),
+          enfant: const Text('Réessayer', style: texteBouton),
         ),
-        if (secours)
+        if (!secours && (historique.isNotEmpty || chrono))
           Bouton3D(
             action: () => Navigator.pop(c, true),
-            enfant: Text(abriPlein ? '6e place' : '+ 1 étoile',
+            enfant: Text(chrono ? '+20 secondes' : 'Annuler 3 coups',
                 style: texteBouton),
           ),
       ],
@@ -712,19 +642,13 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
         charger();
         return;
       }
+      secours = true;
       fini = false;
-      tHyene = null;
-      if (abriPlein) {
-        sauveAbri = true;
-        capacite = 6;
-        geo = Geo(geo!.taille, niv.w, niv.h, 6);
-        fond = dessinerFond(geo!);
-        revenir();
+      tRouge = 0;
+      if (chrono) {
+        chronoPerdu = max(0.0, chronoPerdu - 20);
       } else {
-        sauveEtoile = true;
-        etoiles = 1;
-        secoue = null;
-        gene = null;
+        revenir(3);
       }
     });
   }
@@ -732,8 +656,6 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
   Future<void> victoire() async {
     fini = true;
     final m = manche;
-    await attendre(m);
-    if (!mounted || m != manche) return;
     confettis();
     HapticFeedback.mediumImpact();
     await Future.delayed(const Duration(milliseconds: 900));
@@ -742,23 +664,17 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
       context,
       'Bravo !',
       Column(mainAxisSize: MainAxisSize.min, children: [
-        Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-          for (var i = 0; i < 3; i++)
-            TweenAnimationBuilder<double>(
-              tween: Tween<double>(begin: 0.0, end: 1.0),
-              duration: const Duration(milliseconds: 1500),
-              curve: Interval(i * .2, 1.0, curve: Curves.elasticOut),
-              builder: (_, v, enfant) =>
-                  Transform.scale(scale: v, child: enfant),
-              child: Padding(
-                padding: EdgeInsets.only(bottom: i == 1 ? 18 : 0),
-                child: icone(i < etoiles ? 'etoile' : 'etoile_vide',
-                    i == 1 ? 90 : 72),
-              ),
-            ),
-        ]),
-        const Text('Tous les animaux sont rentrés.',
-            style: TextStyle(fontSize: 16)),
+        TweenAnimationBuilder<double>(
+          tween: Tween<double>(begin: 0.0, end: 1.0),
+          duration: const Duration(milliseconds: 900),
+          curve: Curves.elasticOut,
+          builder: (_, v, enfant) => Transform.scale(scale: v, child: enfant),
+          child: Image.asset('$dossier${imageHeros(niveauActuel)}.webp',
+              height: 140),
+        ),
+        const SizedBox(height: 8),
+        Text('Tous les animaux sont sortis en ${etat.coups} coups.',
+            textAlign: TextAlign.center, style: const TextStyle(fontSize: 16)),
       ]),
       (c) => [
         Bouton3D(
@@ -777,28 +693,29 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
 
   void annoncer() {
     const messages = {
-      1: "Touchez un animal : il avance du côté où il regarde, si la voie est libre. 3 pareils dans les enclos rentrent à la grange.",
-      2: 'La barrière bloque le passage.',
-      3: "L'éléphant fait la sieste : personne ne passe à travers lui.",
-      8: 'Les rochers bloquent le passage.',
-      15: 'La chèvre avance d\'une case, puis tourne du côté de sa tête.',
-      30: 'Le cochon endormi se réveille quand un voisin part.',
-      45: 'Le bélier compte comme un mouton, mais il lui faut 2 places libres.',
+      1: "Touchez un animal : il fonce du côté où il regarde. S'il est gêné, il s'arrête devant l'obstacle. Faites sortir tout le monde !",
+      3: 'Le poussin est petit : il passe partout.',
+      5: 'Les bottes de foin ne bougent jamais.',
+      8: 'Le cochon est large : il bouche vite un passage.',
+      10: "Le lapin est peureux : s'il est gêné, il revient en courant à sa place.",
+      15: 'Le petit loup porte une bombe ! Faites-le sortir avant que le compteur arrive à 0. Chaque coup compte.',
+      50: 'Cette fois, la bombe a un chrono : faites vite !',
     };
     final message = messages[niveauActuel];
     if (message == null || !mounted) return;
-    final planche = niveauActuel == 15
-        ? 'a_chevre'
-        : niveauActuel == 30
-            ? 'a_cochon'
-            : niveauActuel == 45
-                ? 'a_belier'
-                : 'a_mouton';
+    const planchesMsg = {3: 'a_poule', 8: 'a_cochon', 10: 'a_lapin'};
+    final planche = planchesMsg[niveauActuel];
     panneau<void>(
       context,
       niveauActuel == 1 ? 'Comment jouer' : 'Nouveau !',
       Column(mainAxisSize: MainAxisSize.min, children: [
-        Vignette(planche, pose: niveauActuel == 30 ? 1 : 0, taille: 120),
+        if (niveauActuel == 15 || niveauActuel == 50)
+          Image.asset('$dossier${imageHeros(niveauActuel)}.webp', height: 120)
+        else if (niveauActuel == 5)
+          Image.asset('${dossier}d_foin.webp', height: 90)
+        else
+          Vignette(planche ?? 'a_mouton', taille: 120),
+        const SizedBox(height: 6),
         Text(message,
             textAlign: TextAlign.center, style: const TextStyle(fontSize: 17)),
       ]),
@@ -812,8 +729,8 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
   }
 
   // saut de test (appui long sur le numero du niveau) : a retirer avant publication
-  void avancer() {
-    const etapes = [8, 15, 30, 45, 50];
+  void sauter() {
+    const etapes = [3, 5, 8, 10, 15, 20, 30, 50, 60];
     setState(() {
       niveauActuel = etapes.firstWhere((e) => e > niveauActuel,
           orElse: () => niveauActuel + 10);
@@ -821,7 +738,6 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
     });
     annoncer();
   }
-
   // ---------- dessin du decor (une seule fois) ----------
   ui.Picture dessinerFond(Geo g) {
     final enregistreur = ui.PictureRecorder();
@@ -853,15 +769,10 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
     for (final o in g.allee) {
       chemin.lineTo(o.dx, o.dy);
     }
-    final cour = RRect.fromRectAndRadius(
-        Rect.fromLTRB(g.piste.left - g.tw * .2, g.piste.bottom,
-            g.piste.right + g.tw * .2, g.yEnclos + g.slot * .56),
-        const Radius.circular(18));
     incline(() => c.drawRRect(aire.shift(const Offset(0, 6)),
         Paint()..color = const Color(0x55283C00)));
     c.drawPath(chemin, trait(const Color(0xFFD6A064), g.tw * 1.4));
     incline(() => c.drawRRect(aire, trait(const Color(0xFFD6A064), 6)));
-    c.drawRRect(cour, Paint()..color = const Color(0xFFF4CE94));
     incline(() => c.drawRRect(aire, Paint()..color = const Color(0xFFF4CE94)));
     c.drawPath(chemin, trait(const Color(0xFFF4CE94), g.tw * 1.18));
     for (var passe = 0; passe < 4; passe++) {
@@ -942,7 +853,6 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
         (Path()..addRRect(aire.inflate(3))).computeMetrics().first;
     for (var d = 0.0; d < lisiere.length; d += 17) {
       final o = g.ecran(lisiere.getTangentForOffset(d)!.position);
-      if (cour.outerRect.contains(o)) continue;
       final sorte = r.nextInt(9);
       final nom = sorte == 0
           ? 'd_fleur_b'
@@ -979,25 +889,18 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
     pied('d_cloture', l * .42, hp - g.tw * .45, l * .22, angle: -.25);
     pied('d_cloture', l * .60, hp - g.tw * 1.55, l * .2, angle: -.3);
 
-    for (final rocher in niv.pierres) {
+    for (final f in niv.foin) {
+      final im = art['d_foin']!;
       poserImage(
           c,
-          'd_rocher',
+          'd_foin',
           Rect.fromCenter(
-              center: g.centre(rocher),
-              width: g.s * 1.15,
-              height: g.s *
-                  1.15 *
-                  art['d_rocher']!.height /
-                  art['d_rocher']!.width));
+              center: g.centre(f) - Offset(0, g.s * .12),
+              width: g.s * 1.2,
+              height: g.s * 1.2 * im.height / im.width));
     }
     return enregistreur.endRecording();
   }
-
-  Rect caseEnclos(Geo g, int i) => Rect.fromCenter(
-      center: Offset(g.xEnclos(i.toDouble()), g.yEnclos - g.slot * .04),
-      width: g.slot * 1.3,
-      height: g.slot * 1.4);
 
   // ---------- decor vivant ----------
   // arbres qui bougent au vent, grange qui sursaute, ombres de nuages
@@ -1096,104 +999,14 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
     }
   }
 
-  // les places de l'abri : libres ou occupees, et le belier sur ses 2 places
-  void places(Canvas c, Geo g) {
-    final pris = occupees(etat.abri);
-    for (final a in enclos) {
-      if (a.b.poids != 2 || a.marche) continue;
-      final cadre = RRect.fromRectAndRadius(
-          Rect.fromCenter(
-              center: Offset(a.p.dx, g.yEnclos),
-              width: g.slot * 1.92,
-              height: g.slot * 1.22),
-          Radius.circular(g.slot * .2));
-      c.drawRRect(
-          cadre,
-          Paint()
-            ..color = Color.fromRGBO(255, 210, 60, .65 + .3 * sin(t * 4))
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = 3);
-    }
-    for (var i = 0; i < g.places; i++) {
-      final o = Offset(g.xEnclos(i.toDouble()), g.yEnclos + g.slot * .62);
-      var couleur =
-          i < pris ? const Color(0xFFFF8A1E) : const Color(0xFF8CE04A);
-      if (tRefus > 0 && i >= pris && sin(tRefus * 22) > 0) {
-        couleur = const Color(0xFFFF2D2D);
-      }
-      c.drawCircle(o, g.slot * .11, Paint()..color = const Color(0xFF5A2E0C));
-      c.drawCircle(o, g.slot * .078, Paint()..color = couleur);
-      c.drawCircle(o - Offset(g.slot * .025, g.slot * .03), g.slot * .022,
-          Paint()..color = const Color(0xCCFFFFFF));
-    }
-  }
 
   // ---------- dessin anime ----------
-  // un animal (ou un decor) pose en p, penche de l'angle demande
   void penchant(Canvas c, Offset p, double angle, void Function() dessin) {
     c.save();
     c.translate(p.dx, p.dy);
     c.rotate(angle);
     dessin();
     c.restore();
-  }
-
-  void auRepos(Canvas c, Geo g, Bete b) {
-    // tres leger decalage : ils ne sont pas alignes au millimetre
-    final base = g.centreBete(b) +
-        Offset(((b.pos * 37) % 9 - 4).toDouble(),
-                ((b.pos * 61) % 9 - 4).toDouble()) *
-            (g.s * .01);
-    final phase = (b.pos * 1.37) % 3.7;
-    final arrivee = ((t - debut - (b.pos % 31) * .02) / .45).clamp(0.0, 1.0);
-    final dort = etat.dormeurs.contains(b);
-    var o = Offset(0, -(1 - Curves.easeOutBack.transform(arrivee)) * g.s * 1.3);
-    final pose = dort || (t + phase) % 3.7 < .15 ? 1 : 0;
-    var saut = 0.0;
-    final reveil = reveils[b];
-    if (reveil != null) {
-      saut = sin((1 - reveil / .7) * pi * 2).abs() * g.s * .22;
-    } else if (!dort) {
-      // petits sauts (les poussins plus souvent)
-      final rythme = b.espece == poule ? 7.0 : 31.0;
-      final u = (t + b.pos * 2.9) % rythme;
-      if (u < .45) saut = sin(u / .45 * pi) * g.s * .16;
-    }
-    var angle = penche;
-    final v = (t + b.pos * 1.7) % 17;
-    if (!dort && v < .9) angle += sin(v * 18) * .07 * (1 - v / .9);
-    if (b == secoue && tSecoue > 0) {
-      final k = (.6 - tSecoue) / .6;
-      final avant =
-          g.tourner(Offset(pasX[b.dir].toDouble(), pasY[b.dir].toDouble()));
-      if (k < .4) {
-        o += avant * (sin(k / .4 * pi) * g.s * .35);
-      } else {
-        o += Offset(sin((k - .4) * pi * 12) * g.s * .14 * (1 - k) / .6, 0);
-      }
-    }
-    penchant(c, base + o - Offset(0, saut), angle, () {
-      poserAnimal(c, plancheDe(b), pose, b.dir, Offset.zero, g.tBete(b),
-          alpha: arrivee, etire: 1 + .02 * sin(t * 2.4 + phase));
-    });
-    if (dort) {
-      for (var i = 0; i < 2; i++) {
-        final k = (t * .55 + i / 2) % 1;
-        poserImage(
-            c,
-            'i_zed',
-            Rect.fromCircle(
-                center: base +
-                    Offset(g.s * (.3 + k * .35), -g.s * (.35 + k * .7)),
-                radius: g.s * (.17 + k * .14)),
-            alpha: 1 - k);
-      }
-    }
-  }
-
-  void badge(Canvas c, Offset p, double s) {
-    c.drawCircle(p, s * .17, Paint()..color = const Color(0xFF7A3E12));
-    ecrire(c, '×2', p, s * .2, Colors.white);
   }
 
   void ecrire(Canvas c, String texte, Offset p, double taille, Color couleur,
@@ -1218,29 +1031,155 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
         text: TextSpan(
             text: texte,
             style: TextStyle(
-                fontSize: taille,
-                fontWeight: FontWeight.w900,
-                color: couleur)),
+                fontSize: taille, fontWeight: FontWeight.w900, color: couleur)),
         textDirection: TextDirection.ltr)
       ..layout();
     tp.paint(c, p - Offset(tp.width / 2, tp.height / 2));
   }
 
-  void enMarche(Canvas c, Geo g, Acteur a) {
-    final pas = a.dist / (g.s * .26);
-    final pose = a.marche
-        ? 2 + pas.floor() % 2
-        : ((t + a.b.pos * .7) % 3.1 < .15 ? 1 : 0);
-    var saut = a.marche ? sin(pas * pi).abs() * a.taille * .05 : 0.0;
-    if (a.fete > 0) saut = sin(a.fete / .55 * pi * 2).abs() * a.taille * .35;
-    // droit dans les enclos, penche ailleurs
-    final angle = a.p.dy > g.yEnclos - g.slot * .6 ? 0.0 : penche;
-    penchant(c, a.p - Offset(0, saut), angle, () {
-      poserAnimal(c, plancheDe(a.b), pose, a.dir, Offset.zero, a.taille);
-    });
-    if (a.b.poids == 2) {
-      badge(c, a.p + Offset(a.taille * .18, a.taille * .18), a.taille * .6);
+  // la bombe du heros, avec son compteur
+  void bombe(Canvas c, Offset p, double r, String texte, bool alerte) {
+    final pulse = alerte ? 1 + .12 * sin(t * 14).abs() : 1.0;
+    final rr = r * pulse;
+    c.drawCircle(p + Offset(rr * .1, rr * .15), rr,
+        Paint()..color = const Color(0x55000000));
+    c.drawCircle(
+        p,
+        rr,
+        Paint()
+          ..shader = ui.Gradient.radial(p - Offset(rr * .35, rr * .35), rr * 1.3,
+              [const Color(0xFF6A6F86), const Color(0xFF1C1E2B)]));
+    // la meche et l'etincelle
+    final m = p + Offset(rr * .55, -rr * .8);
+    c.drawLine(p + Offset(rr * .35, -rr * .7), m,
+        Paint()
+          ..color = const Color(0xFFB98544)
+          ..strokeWidth = rr * .18
+          ..strokeCap = StrokeCap.round);
+    final f = .7 + .3 * sin(t * 30);
+    c.drawCircle(m, rr * .32 * f, Paint()..color = const Color(0xFFFFB020));
+    c.drawCircle(m, rr * .17 * f, Paint()..color = const Color(0xFFFFF4B0));
+    ecrire(c, texte, p + Offset(0, rr * .08), rr * (texte.length > 2 ? .8 : 1.0),
+        alerte ? const Color(0xFFFF5A4E) : Colors.white);
+  }
+
+  void dessinerBete(Canvas c, Geo g, Bete b) {
+    final tete = teteLocale(b);
+    final base = g.ecran(g.corps(b, tete)) +
+        Offset(((b.depart * 37) % 9 - 4).toDouble(),
+                ((b.depart * 61) % 9 - 4).toDouble()) *
+            (g.s * .008);
+    final gl = glisses[b.id];
+    final phase = (b.id * 1.37) % 3.7;
+    final arrivee =
+        ((t - debut - (b.id % 31) * .02) / .45).clamp(0.0, 1.0);
+    var o = Offset(0, -(1 - Curves.easeOutBack.transform(arrivee)) * g.s * 1.3);
+    var angle = penche;
+    var etire = 1 + .02 * sin(t * 2.4 + phase);
+    var large = 1.0;
+    final choc = chocs[b.id];
+    if (choc != null) {
+      // ecrase contre l'obstacle
+      final k = sin(choc / .16 * pi);
+      etire -= .12 * k;
+      large += .1 * k;
     }
+    if (secoue == b.id && tSecoue > 0) {
+      final k = (.45 - tSecoue) / .45;
+      angle += sin(k * pi * 6) * .22 * (1 - k);
+    } else if (b.espece == lapin && gl == null) {
+      // les oreilles du peureux tremblent
+      angle += sin(t * 31 + phase) * .025;
+    }
+    var pose = (t + phase) % 3.7 < .15 ? 1 : 0;
+    if (gl != null) {
+      final pas = ((t - gl.debut) / .07).floor();
+      pose = 2 + pas % 2;
+    }
+    var saut = 0.0;
+    final u = (t + b.id * 2.9) % (b.espece == poussin ? 7.0 : 29.0);
+    if (gl == null && u < .45) saut = sin(u / .45 * pi) * g.s * .14;
+    if (tRouge > 0 && sin(tRouge * 18) > 0) {
+      c.drawCircle(base, g.tBete(b) * .42,
+          Paint()..color = const Color(0x88FF2020));
+    }
+    final taille = g.tBete(b);
+    if (b.espece == heros) {
+      dessinerHeros(c, g, b, base + o - Offset(0, saut), taille, arrivee);
+      return;
+    }
+    penchant(c, base + o - Offset(0, saut), angle, () {
+      c.scale(large, 1);
+      poserAnimal(c, planches[b.espece], pose, b.dir, Offset.zero, taille,
+          alpha: arrivee, etire: etire);
+    });
+  }
+
+  // le petit loup, sa fleche de direction et sa bombe
+  void dessinerHeros(Canvas c, Geo g, Bete b, Offset p, double taille,
+      double alpha) {
+    final d = g.tourner(Offset(pasX[b.dir].toDouble(), pasY[b.dir].toDouble()));
+    // la fleche doree sous ses pattes
+    final pointe = p + d * (taille * .62);
+    final cote = Offset(-d.dy, d.dx);
+    final fleche = Path()
+      ..moveTo(pointe.dx, pointe.dy)
+      ..lineTo((pointe - d * (taille * .3) + cote * (taille * .2)).dx,
+          (pointe - d * (taille * .3) + cote * (taille * .2)).dy)
+      ..lineTo((pointe - d * (taille * .3) - cote * (taille * .2)).dx,
+          (pointe - d * (taille * .3) - cote * (taille * .2)).dy)
+      ..close();
+    c.drawPath(fleche, Paint()..color = const Color(0xFF7A3E12));
+    c.drawPath(
+        fleche.shift(Offset(0, -taille * .03)),
+        Paint()..color = const Color(0xFFFFC83A));
+    c.drawOval(
+        Rect.fromCenter(
+            center: p + Offset(0, taille * .3),
+            width: taille * .7,
+            height: taille * .22),
+        Paint()..color = const Color(0x44000000));
+    final nom = imageHeros(niveauActuel);
+    final im = art[nom]!;
+    final haut = taille * 1.05;
+    final respire = 1 + .03 * sin(t * 3);
+    poserImage(
+        c,
+        nom,
+        Rect.fromCenter(
+            center: p - Offset(0, haut * .2),
+            width: haut * im.width / im.height,
+            height: haut * respire),
+        alpha: alpha);
+    if (b.chrono) {
+      final r = resteChrono.ceil().clamp(0, 999);
+      bombe(c, p + Offset(taille * .42, -taille * .55), taille * .27, '$r',
+          r <= 10);
+    } else {
+      final r = max(0, b.bombe! - etat.coups);
+      bombe(c, p + Offset(taille * .42, -taille * .55), taille * .27, '$r',
+          r <= 2);
+    }
+  }
+
+  void enCourse(Canvas c, Geo g, Acteur a) {
+    final pas = a.dist / (g.s * .3);
+    final pose = 2 + pas.floor() % 2;
+    final saut = sin(pas * pi).abs() * a.taille * .05;
+    if (a.b.espece == heros) {
+      final im = art[imageHeros(niveauActuel)]!;
+      poserImage(
+          c,
+          imageHeros(niveauActuel),
+          Rect.fromCenter(
+              center: a.p - Offset(0, saut + a.taille * .2),
+              width: a.taille * im.width / im.height,
+              height: a.taille));
+      return;
+    }
+    penchant(c, a.p - Offset(0, saut), penche, () {
+      poserAnimal(c, planches[a.b.espece], pose, a.dir, Offset.zero, a.taille);
+    });
   }
 
   void peindre(Canvas c, Size taille) {
@@ -1248,109 +1187,35 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
     if (g == null || fond == null) return;
     c.drawPicture(fond!);
     jardin(c, g);
-    for (var i = 0; i < g.places; i++) {
-      poserImage(c, 'd_enclos', caseEnclos(g, i));
-    }
-    if (gene != null) {
-      c.drawCircle(
-          g.centre(gene!),
-          g.s * (.5 + .06 * sin(t * 22)),
-          Paint()
-            ..color = const Color(0xFFFF2D2D)
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = 4);
-    }
-    final dessins = <(double, void Function())>[];
-    for (final b in etat.plateau) {
-      if (retours.any((a) => a.b == b)) continue;
-      dessins.add((g.centreBete(b).dy, () => auRepos(c, g, b)));
-    }
-    for (final a in [...enclos, ...partants, ...retours]) {
-      dessins.add((a.p.dy, () => enMarche(c, g, a)));
-    }
-    final e = niv.elephant;
-    if (e != null) {
-      final p = g.ecran(g.caseLocale(e) + Offset(g.s * .5, g.s));
-      dessins.add((
-        p.dy,
-        () {
-          final souffle = 1 + .02 * sin(t * 1.7);
-          penchant(c, p, penche, () {
-            poserImage(
-                c,
-                'd_elephant',
-                Rect.fromCenter(
-                    center: Offset(0, -g.s * .3),
-                    width: g.s * 3.9,
-                    height: g.s * 3.9 * souffle));
-          });
-          for (var i = 0; i < 2; i++) {
-            final k = (t * .4 + i / 2) % 1;
-            poserImage(
-                c,
-                'i_zed',
-                Rect.fromCircle(
-                    center: p +
-                        Offset(g.s * (.8 + k * .5), -g.s * (1 + k * .9)),
-                    radius: g.s * (.18 + k * .16)),
-                alpha: 1 - k);
-          }
-        }
-      ));
-    }
-    final bar = niv.barriere;
-    if (bar != null) {
-      final p = g.ecran(g.caseLocale(bar) + Offset(g.s * 1.5, 0));
-      dessins.add((
-        p.dy,
-        () => penchant(
-            c,
-            p,
-            penche,
-            () => poserImage(
-                c,
-                'd_barriere2',
-                Rect.fromCenter(
-                    center: Offset.zero,
-                    width: g.s * 4.3,
-                    height: g.s * 4.3 * 190 / 320)))
-      ));
-    }
-    dessins.sort((x, y) => x.$1.compareTo(y.$1));
     for (final d in poussieres) {
       final k = 1 - d.vie / d.duree;
       poserImage(c, 'd_poussiere',
           Rect.fromCircle(center: d.p, radius: d.rayon * (.7 + k * 1.2)),
           alpha: ((1 - k) * 1.2).clamp(0.0, 1.0));
     }
+    final dessins = <(double, void Function())>[];
+    for (final b in niv.betes) {
+      if (etat.pos[b.id] == null && !glisses.containsKey(b.id)) continue;
+      final y = g.ecran(g.corps(b, teteLocale(b))).dy;
+      dessins.add((y, () => dessinerBete(c, g, b)));
+    }
+    for (final a in coureurs) {
+      dessins.add((a.p.dy, () => enCourse(c, g, a)));
+    }
+    dessins.sort((x, y) => x.$1.compareTo(y.$1));
     for (final d in dessins) {
       d.$2();
     }
-    for (var i = 0; i < g.places; i++) {
-      poserImage(c, 'd_enclos_av', caseEnclos(g, i));
-    }
-    places(c, g);
     airVivant(c, g);
-    final h = tHyene;
-    if (h != null) {
-      final k = Curves.easeOut.transform((h / 1.2).clamp(0.0, 1.0));
-      final grand = g.slot * 2.4;
-      final x = g.taille.width + grand - k * (g.taille.width * .5 + grand);
-      final saut = sin(h * 11).abs() * grand * (k < 1 ? .12 : .05);
-      final p = Offset(x, g.yEnclos - grand * .3);
+    if (tBoum < .5) {
       c.drawRect(Offset.zero & g.taille,
-          Paint()..color = Color.fromRGBO(60, 0, 20, .28 * k));
-      poserAnimal(c, 'a_hyene', k < 1 ? 2 + (h * 9).floor() % 2 : 0,
-          k < 1 ? 3 : 2, p - Offset(0, saut), grand);
+          Paint()..color = Color.fromRGBO(255, 240, 200, (.5 - tBoum) * 1.4));
     }
     for (final e in eclats) {
       final alpha = (e.vie * 2).clamp(0.0, 1.0);
       final couleur = e.couleur;
       if (couleur == null) {
-        poserImage(
-            c,
-            'i_etoile',
-            Rect.fromCircle(center: e.p, radius: e.taille),
+        poserImage(c, 'i_etoile', Rect.fromCircle(center: e.p, radius: e.taille),
             alpha: alpha);
       } else {
         c.save();
@@ -1363,49 +1228,38 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
         c.restore();
       }
     }
-    if (tBravo < 1.1) {
+    if (tBravo >= 0 && tBravo < 1.3) {
       final k = Curves.elasticOut.transform((tBravo * 2).clamp(0.0, 1.0));
-      final alpha = ((1.1 - tBravo) * 3).clamp(0.0, 1.0);
-      final p = Offset(g.taille.width / 2,
-          g.milieu.dy - tBravo * g.s);
-      final taille = max(1.0, g.taille.width * .13 * k);
+      final alpha = ((1.3 - tBravo) * 3).clamp(0.0, 1.0);
+      final p = Offset(g.taille.width / 2, g.milieu.dy - tBravo * 30);
+      final taille = max(1.0, g.taille.width * .11 * k);
+      final fonce = Color.lerp(bravoCouleur, Colors.black, .6)!;
       ecrire(c, bravo, p + const Offset(0, 5), taille,
-          Color.fromRGBO(90, 30, 0, alpha), Color.fromRGBO(90, 30, 0, alpha));
-      ecrire(c, bravo, p, taille, Color.fromRGBO(255, 222, 40, alpha),
+          fonce.withOpacity(alpha), fonce.withOpacity(alpha));
+      ecrire(c, bravo, p, taille, bravoCouleur.withOpacity(alpha),
           Color.fromRGBO(255, 255, 255, alpha));
     }
     for (final m in montees) {
-      final p = m.p - Offset(0, g.s * (.3 + m.age * 1.4));
+      final p = m.p - Offset(0, 14 + m.age * 40);
       final alpha = ((1 - m.age) * 1.8).clamp(0.0, 1.0);
-      final texte = m.texte;
-      if (texte != null) {
-        final refus = texte != '+1';
-        final x = refus
-            ? p.dx.clamp(g.taille.width * .34, g.taille.width * .66)
-            : p.dx;
-        ecrire(
-            c,
-            texte,
-            Offset(x, p.dy),
-            refus ? g.s * .62 : g.s * .75,
-            refus
-                ? Color.fromRGBO(220, 30, 20, alpha)
-                : Color.fromRGBO(255, 205, 20, alpha),
-            Color.fromRGBO(255, 255, 255, alpha));
-        continue;
-      }
-      poserImage(c, 'i_etoile',
-          Rect.fromCircle(center: p, radius: g.s * .28), alpha: alpha);
-      ecrire(c, '-1', p + Offset(g.s * .45, 0), g.s * .34,
-          Color.fromRGBO(200, 20, 20, alpha));
+      final peur = m.texte == '!';
+      ecrire(
+          c,
+          m.texte,
+          p,
+          peur ? 26 : 22,
+          peur
+              ? Color.fromRGBO(230, 40, 30, alpha)
+              : Color.fromRGBO(255, 205, 20, alpha),
+          Color.fromRGBO(255, 255, 255, alpha));
     }
   }
 
   // ---------- ecran ----------
-  // combien d'animaux sont rentres a la grange
+  // combien d'animaux sont sortis
   Widget progression() {
     final total = niv.betes.length;
-    final sauves = total - etat.plateau.length - etat.abri.length;
+    final sortis = etat.pos.where((p) => p == null).length;
     return SizedBox(
       width: 110,
       height: 15,
@@ -1418,16 +1272,16 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
           ),
         ),
         AnimatedContainer(
-          duration: const Duration(milliseconds: 500),
+          duration: const Duration(milliseconds: 400),
           curve: Curves.easeOutBack,
-          width: max(0.0, 110 * sauves / total),
+          width: max(0.0, 110 * sortis / total),
           decoration: BoxDecoration(
               gradient: const LinearGradient(
                   colors: [Color(0xFF9BE85A), Color(0xFFFFE14A)]),
               borderRadius: BorderRadius.circular(8)),
         ),
         Center(
-            child: Text('$sauves / $total',
+            child: Text('$sortis / $total',
                 style: const TextStyle(
                     color: Colors.white,
                     fontSize: 11,
@@ -1438,6 +1292,7 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
   }
 
   Widget entete() {
+    final dur = niv.sorte >= difficile;
     return Padding(
       padding: const EdgeInsets.fromLTRB(10, 6, 10, 8),
       child: Row(children: [
@@ -1451,15 +1306,19 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
         Expanded(
           child: Center(
             child: GestureDetector(
-              onLongPress: avancer,
+              onLongPress: sauter,
               child: Container(
                 padding:
                     const EdgeInsets.symmetric(horizontal: 18, vertical: 6),
                 decoration: BoxDecoration(
-                  gradient: const LinearGradient(
+                  gradient: LinearGradient(
                       begin: Alignment.topCenter,
                       end: Alignment.bottomCenter,
-                      colors: [Color(0xFFD99155), Color(0xFF8C4F22)]),
+                      colors: niv.sorte == tresDifficile
+                          ? const [Color(0xFFB06BFF), Color(0xFF5B21B6)]
+                          : dur
+                              ? const [Color(0xFFFF7A6B), Color(0xFFB3261E)]
+                              : const [Color(0xFFD99155), Color(0xFF8C4F22)]),
                   borderRadius: BorderRadius.circular(18),
                   border:
                       Border.all(color: const Color(0xFFFFE3A0), width: 2.5),
@@ -1468,6 +1327,13 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
                   ],
                 ),
                 child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  if (dur)
+                    Text(
+                        niv.sorte == tresDifficile
+                            ? 'TRÈS DIFFICILE'
+                            : 'DIFFICILE',
+                        style: texteBouton.copyWith(
+                            fontSize: 11, letterSpacing: 1.2)),
                   Text('NIVEAU $niveauActuel', style: texteBouton),
                   const SizedBox(height: 3),
                   progression(),
@@ -1476,30 +1342,24 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
             ),
           ),
         ),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-          decoration: BoxDecoration(
-            color: const Color(0xCC4A2A10),
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: const Color(0xFFFFE3A0), width: 2),
-          ),
-          child: Row(children: [
-            for (var i = 0; i < 3; i++)
-              AnimatedSwitcher(
-                duration: const Duration(milliseconds: 500),
-                transitionBuilder: (w, a) => ScaleTransition(
-                    scale: CurvedAnimation(parent: a, curve: Curves.elasticOut),
-                    child: w),
-                child: KeyedSubtree(
-                  key: ValueKey(i < etoiles),
-                  child: icone(i < etoiles ? 'etoile' : 'etoile_vide', 31),
-                ),
-              ),
-          ]),
-        ),
+        const SizedBox(width: 50),
       ]),
     );
   }
+
+  Widget bouton(String ic, String texte, Color haut, Color bas,
+          VoidCallback? action) =>
+      Bouton3D(
+        haut: haut,
+        bas: bas,
+        marge: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+        action: action,
+        enfant: Row(mainAxisSize: MainAxisSize.min, children: [
+          icone(ic, 26),
+          const SizedBox(width: 6),
+          Text(texte, style: texteBouton),
+        ]),
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -1515,11 +1375,7 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
               gradient: RadialGradient(
                 center: Alignment(-.6, -.7),
                 radius: 1.6,
-                colors: [
-                  Color(0x55FFF3A8),
-                  Color(0x00FFF3A8),
-                  Color(0x66103000)
-                ],
+                colors: [Color(0x55FFF3A8), Color(0x00FFF3A8), Color(0x66103000)],
                 stops: [0, .45, 1],
               ),
             ),
@@ -1527,78 +1383,68 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
         ),
         Positioned.fill(
           child: SafeArea(
-          child: !pret
-            ? const Center(child: CircularProgressIndicator())
-            : Column(children: [
-                entete(),
-                Expanded(
-                  child: LayoutBuilder(builder: (context, k) {
-                    final taille = Size(k.maxWidth, k.maxHeight);
-                    if (geo == null || geo!.taille != taille) {
-                      geo = Geo(taille, niv.w, niv.h, capacite);
-                      fond = dessinerFond(geo!);
-                      recaser();
-                    }
-                    return Stack(children: [
-                      Positioned.fill(
-                        child: GestureDetector(
-                          onTapDown: (d) => toucher(d.localPosition),
-                          child: CustomPaint(painter: Peintre(this)),
-                        ),
-                      ),
-                      Positioned(
-                        left: 0,
-                        right: 0,
-                        bottom: 12,
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 22),
-                          child: FittedBox(
-                          fit: BoxFit.scaleDown,
-                          child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                              Bouton3D(
-                                haut: const Color(0xFF6CC6FF),
-                                bas: const Color(0xFF1668C9),
-                                marge: const EdgeInsets.symmetric(
-                                    horizontal: 16, vertical: 6),
-                                action: fini || historique.isEmpty
-                                    ? null
-                                    : () => setState(revenir),
-                                enfant: Row(
+            child: !pret
+                ? const Center(child: CircularProgressIndicator())
+                : Column(children: [
+                    entete(),
+                    Expanded(
+                      child: LayoutBuilder(builder: (context, k) {
+                        final taille = Size(k.maxWidth, k.maxHeight);
+                        if (geo == null || geo!.taille != taille) {
+                          geo = Geo(taille, niv.w, niv.h);
+                          fond = dessinerFond(geo!);
+                        }
+                        return Stack(children: [
+                          // zoom a deux doigts sur les grands plateaux
+                          Positioned.fill(
+                            child: InteractiveViewer(
+                              transformationController: zoom,
+                              minScale: 1,
+                              maxScale: 3,
+                              child: GestureDetector(
+                                onTapUp: (d) => toucher(d.localPosition),
+                                child: CustomPaint(
+                                    size: taille, painter: Peintre(this)),
+                              ),
+                            ),
+                          ),
+                          Positioned(
+                            left: 0,
+                            right: 0,
+                            bottom: 12,
+                            child: Padding(
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 16),
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Row(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
-                                      icone('annuler', 28),
-                                      const SizedBox(width: 6),
-                                      const Text('Annuler',
-                                          style: texteBouton),
+                                      bouton(
+                                          'annuler',
+                                          'Annuler',
+                                          const Color(0xFF6CC6FF),
+                                          const Color(0xFF1668C9),
+                                          fini || historique.isEmpty
+                                              ? null
+                                              : () => setState(revenir)),
+                                      const SizedBox(width: 14),
+                                      bouton(
+                                          'rejouer',
+                                          'Recommencer',
+                                          const Color(0xFFFFB74D),
+                                          const Color(0xFFE06A12),
+                                          fini
+                                              ? null
+                                              : () => setState(charger)),
                                     ]),
                               ),
-                              const SizedBox(width: 16),
-                              Bouton3D(
-                                haut: const Color(0xFFFFB74D),
-                                bas: const Color(0xFFE06A12),
-                                marge: const EdgeInsets.symmetric(
-                                    horizontal: 16, vertical: 6),
-                                action:
-                                    fini ? null : () => setState(charger),
-                                enfant: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      icone('rejouer', 28),
-                                      const SizedBox(width: 6),
-                                      const Text('Recommencer',
-                                          style: texteBouton),
-                                    ]),
-                              ),
-                            ]),
-                        ),
-                        ),
-                      ),
-                    ]);
-                  }),
-                ),
-              ]),
+                            ),
+                          ),
+                        ]);
+                      }),
+                    ),
+                  ]),
           ),
         ),
       ]),
