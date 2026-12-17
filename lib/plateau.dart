@@ -6,14 +6,14 @@ import 'package:flutter/services.dart';
 import 'art.dart';
 import 'jeu.dart';
 
-// les animaux en 3D : une planche par espece (dans l'ordre des especes),
+// les bebes animaux en 3D : une planche par espece (dans l'ordre des especes),
 // 4 directions (lignes) x 8 images (repos, clin d'oeil, 6 pas de marche)
 const planches = ['a3_mouton', 'a3_poussin', 'a3_cochon', 'a3_lapin', 'a3_loup'];
 const portraits = ['p3_mouton', 'p3_poussin', 'p3_cochon', 'p3_lapin', 'p3_loup'];
 // la taille de chaque espece (1 = une case)
-const tailles = [.98, .86, 1.0, .78, .74];
+const tailles = [.95, .75, .95, .8, .72];
 // la trace au sol (longueur, largeur), pour l'ombre
-const traces = [(1.95, 1.25), (1.1, 1.1), (1.9, 1.0), (1.5, 1.0), (2.0, .9)];
+const traces = [(1.5, 1.1), (1.2, 1.2), (1.6, 1.05), (1.3, .95), (1.8, 1.0)];
 
 const imagesJeu = [
   ...planches,
@@ -1056,7 +1056,7 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
         im,
         Rect.fromLTWH(pose * cote, dir * cote, cote, cote),
         Rect.fromCenter(
-            center: Offset(0, -.281 * unite), width: cadre, height: cadre),
+            center: Offset(0, -.4 * unite), width: cadre, height: cadre),
         Paint()
           ..filterQuality = FilterQuality.medium
           ..color = Color.fromRGBO(255, 255, 255, alpha.clamp(0.0, 1.0)));
@@ -1069,7 +1069,7 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
     final (lg, la) = traces[espece];
     final horizontal = dir.isOdd;
     final ow = (horizontal ? lg : la) * unite * 1.15;
-    final oh = (horizontal ? la : lg) * unite * .89 * 1.15;
+    final oh = (horizontal ? la : lg) * unite * .77 * 1.15;
     poserImage(
         c,
         'o_ombre',
