@@ -10,11 +10,19 @@ import 'jeu.dart';
 const vues = ['v_mouton', 'v_poussin', 'v_cochon', 'v_lapin', 'v_loup'];
 
 const imagesJeu = [
-  'v_mouton', 'v_poussin', 'v_cochon', 'v_lapin', 'v_loup', 'd_foin',
+  'v_mouton', 'v_poussin', 'v_cochon', 'v_lapin', 'v_loup', 'v_loup2',
+  'v_loup4', 'i2_bombe', 'd_foin',
   'd_poussiere',
   'feuille', 'i_etoile', 'h_loup1', 'h_loup2', 'h_loup3', 'h_loup4', 'ile1',
   'ile2',
 ];
+
+// le loup vu de dessus suit aussi son evolution
+String vueHeros(int n) => n < 60
+    ? 'v_loup'
+    : n < 500
+        ? 'v_loup2'
+        : 'v_loup4';
 
 // l'image du heros suit son evolution
 String imageHeros(int n) => n < 60
@@ -959,34 +967,22 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
 
   // la bombe du heros, avec son compteur
   void bombe(Canvas c, Offset p, double r, String texte, bool alerte) {
-    final pulse = alerte ? 1 + .12 * sin(t * 14).abs() : 1.0;
+    final pulse = alerte ? 1 + .15 * sin(t * 14).abs() : 1 + .04 * sin(t * 5);
     final rr = r * pulse;
-    c.drawCircle(p + Offset(rr * .1, rr * .15), rr,
-        Paint()..color = const Color(0x55000000));
-    c.drawCircle(
-        p,
-        rr,
-        Paint()
-          ..shader = ui.Gradient.radial(p - Offset(rr * .35, rr * .35), rr * 1.3,
-              [const Color(0xFF6A6F86), const Color(0xFF1C1E2B)]));
-    // la meche et l'etincelle
-    final m = p + Offset(rr * .55, -rr * .8);
-    c.drawLine(p + Offset(rr * .35, -rr * .7), m,
-        Paint()
-          ..color = const Color(0xFFB98544)
-          ..strokeWidth = rr * .18
-          ..strokeCap = StrokeCap.round);
-    final f = .7 + .3 * sin(t * 30);
-    c.drawCircle(m, rr * .32 * f, Paint()..color = const Color(0xFFFFB020));
-    c.drawCircle(m, rr * .17 * f, Paint()..color = const Color(0xFFFFF4B0));
-    ecrire(c, texte, p + Offset(0, rr * .08), rr * (texte.length > 2 ? .8 : 1.0),
-        alerte ? const Color(0xFFFF5A4E) : Colors.white);
+    final im = art['i2_bombe']!;
+    poserImage(
+        c,
+        'i2_bombe',
+        Rect.fromCenter(
+            center: p, width: rr * 2.3, height: rr * 2.3 * im.height / im.width));
+    ecrire(c, texte, p + Offset(-rr * .12, rr * .2), rr * (texte.length > 2 ? .85 : 1.05),
+        alerte ? const Color(0xFFFF5A4E) : Colors.white, const Color(0xFF0B1240));
   }
 
   // un animal vu de dessus : l'image a la tete en haut, on la fait tourner
-  void vue(Canvas c, int espece, Offset centre, double angle, double long,
+  void dessinerVue(Canvas c, int espece, Offset centre, double angle, double long,
       {double sx = 1, double sy = 1, double alpha = 1}) {
-    final nom = vues[espece];
+    final nom = espece == heros ? vueHeros(niveauActuel) : vues[espece];
     final im = art[nom]!;
     final larg = long * im.width / im.height;
     c.save();
@@ -1052,7 +1048,7 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
       c.drawCircle(base, g.tBete(b) * .45,
           Paint()..color = const Color(0x88FF2020));
     }
-    vue(c, b.espece, base, angle, g.tBete(b) * chute * gros,
+    dessinerVue(c, b.espece, base, angle, g.tBete(b) * chute * gros,
         sx: sx, sy: sy, alpha: arrivee);
     if (b.espece == heros) dessinerBombe(c, g, b, base, g.tBete(b));
   }
@@ -1072,7 +1068,7 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
   void enCourse(Canvas c, Geo g, Acteur a) {
     final pas = a.dist / (g.s * .28);
     final k = sin(pas * pi);
-    vue(c, a.b.espece, a.p, a.angle + k * .14, a.taille * (1 + k.abs() * .07),
+    dessinerVue(c, a.b.espece, a.p, a.angle + k * .14, a.taille * (1 + k.abs() * .07),
         sx: 1 - k.abs() * .05, sy: 1.06);
   }
 
@@ -1209,7 +1205,7 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
           bas: const Color(0xFF1668C9),
           marge: const EdgeInsets.all(6),
           action: () => Navigator.pop(context),
-          enfant: icone('retour', 26),
+          enfant: Image.asset('${dossier}ic_retour.webp', width: 30, height: 30),
         ),
         Expanded(
           child: Center(
@@ -1314,7 +1310,7 @@ class _JeuState extends State<Jeu> with SingleTickerProviderStateMixin {
                                   : () => setState(revenir)),
                           const SizedBox(width: 14),
                           bouton(
-                              'i_rejouer',
+                              'ic_rejouer',
                               'Recommencer',
                               const Color(0xFFFFB74D),
                               const Color(0xFFE06A12),

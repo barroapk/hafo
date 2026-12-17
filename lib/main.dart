@@ -43,7 +43,7 @@ class _OuvertureState extends State<Ouverture>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    for (final n in ['accueil', 'logo_skyhowl', imageHeros(niveauActuel)]) {
+    for (final n in ['ouverture', 'accueil', 'logo_skyhowl', imageHeros(niveauActuel)]) {
       precacheImage(AssetImage('$dossier$n.webp'), context);
     }
   }
@@ -73,6 +73,7 @@ class _OuvertureState extends State<Ouverture>
                 .transform(((v - .12) / .45).clamp(0.0, 1.0));
             final flotte = sin(v * pi * 4) * 6;
             return Stack(fit: StackFit.expand, children: [
+              Image.asset('${dossier}ouverture.webp', fit: BoxFit.cover),
               CustomPaint(painter: Ciel(v * 3)),
               Center(
                 child: Transform.translate(
@@ -125,46 +126,16 @@ class Ciel extends CustomPainter {
 
   @override
   void paint(Canvas c, Size s) {
-    final r = Rect.fromLTWH(0, 0, s.width, s.height);
-    c.drawRect(
-        r,
-        Paint()
-          ..shader = const LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [
-                Color(0xFF241468),
-                Color(0xFF2B4FC9),
-                Color(0xFF59B8FF)
-              ]).createShader(r));
+    // des etoiles qui scintillent par-dessus l'image
     final h = Random(5);
-    for (var i = 0; i < 70; i++) {
-      final p = Offset(h.nextDouble() * s.width, h.nextDouble() * s.height * .6);
-      final k = .4 + .6 * sin(t * 3 + i).abs();
-      c.drawCircle(p, .8 + h.nextDouble() * 1.8,
-          Paint()..color = Color.fromRGBO(255, 255, 255, k));
-    }
-    final lune = Offset(s.width * .8, s.height * .14);
-    c.drawCircle(
-        lune,
-        70,
-        Paint()
-          ..shader = RadialGradient(colors: const [
-            Color(0x66FFE37A),
-            Color(0x00FFE37A)
-          ]).createShader(Rect.fromCircle(center: lune, radius: 70)));
-    c.drawCircle(lune, 26, Paint()..color = const Color(0xFFFFE9A0));
-    c.drawCircle(lune + const Offset(11, -7), 23,
-        Paint()..color = const Color(0xFF2A3FB0));
-    // des nuages qui glissent en bas
-    for (var i = 0; i < 7; i++) {
-      final x = (i * s.width / 4 + t * 25 * (1 + i % 3)) % (s.width + 240) - 120;
-      final y = s.height * (.86 + (i % 3) * .05);
-      final p = Paint()..color = Color.fromRGBO(255, 255, 255, .55 + (i % 3) * .15);
-      for (var j = 0; j < 4; j++) {
-        c.drawCircle(Offset(x + j * 34 - 50, y - (j == 1 || j == 2 ? 18 : 0)),
-            36 + (j % 2) * 10, p);
-      }
+    for (var i = 0; i < 40; i++) {
+      final p = Offset(h.nextDouble() * s.width, h.nextDouble() * s.height * .55);
+      final k = pow(sin(t * 2 + i * 1.7).abs(), 4).toDouble();
+      final r = 2 + h.nextDouble() * 3;
+      final paint = Paint()..color = Color.fromRGBO(255, 248, 210, k);
+      c.drawCircle(p, r * .45, paint);
+      c.drawRect(Rect.fromCenter(center: p, width: r * 4 * k, height: 1.2), paint);
+      c.drawRect(Rect.fromCenter(center: p, width: 1.2, height: r * 4 * k), paint);
     }
   }
 
@@ -225,6 +196,35 @@ class _AccueilState extends State<Accueil> with SingleTickerProviderStateMixin {
       coeurs.add(t);
     });
   }
+
+  void bientot(String quoi) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+        content: Text('$quoi : bientôt dans Skyhowl !',
+            style: const TextStyle(fontWeight: FontWeight.w800)),
+        backgroundColor: const Color(0xFF1E63D6),
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(milliseconds: 1500),
+      ));
+  }
+
+  Widget onglet(String icone, String nom, {bool actif = false}) =>
+      GestureDetector(
+        onTap: actif ? null : () => bientot(nom),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          AnimatedScale(
+            scale: actif ? 1.18 : 1,
+            duration: const Duration(milliseconds: 200),
+            child: Image.asset('$dossier$icone.webp', width: 42, height: 42),
+          ),
+          const SizedBox(height: 2),
+          Text(nom,
+              style: texteBouton.copyWith(
+                  fontSize: 11,
+                  color: actif ? const Color(0xFFFFE37A) : Colors.white)),
+        ]),
+      );
 
   Future<void> jouer() async {
     HapticFeedback.mediumImpact();
@@ -305,11 +305,48 @@ class _AccueilState extends State<Accueil> with SingleTickerProviderStateMixin {
                 ]),
               ),
             ),
+            // les reglages
+            Positioned(
+              top: MediaQuery.of(context).padding.top + 6,
+              right: 10,
+              child: GestureDetector(
+                onTap: () => bientot('Réglages'),
+                child: Image.asset('${dossier}ic_reglages.webp', width: 46),
+              ),
+            ),
+            // la barre des onglets
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: Container(
+                padding: EdgeInsets.fromLTRB(
+                    8, 8, 8, MediaQuery.of(context).padding.bottom + 6),
+                decoration: const BoxDecoration(
+                  gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [Color(0xEE1E63D6), Color(0xFF0E2A66)]),
+                  borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
+                  border: Border(
+                      top: BorderSide(color: Color(0xFFFFE37A), width: 3)),
+                ),
+                child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceAround,
+                    children: [
+                      onglet('ic_boutique', 'Boutique'),
+                      onglet('ic_carte', 'Carte'),
+                      onglet('ic_accueil', 'Accueil', actif: true),
+                      onglet('ic_garderobe', 'Garde-robe'),
+                      onglet('ic_amis', 'Amis'),
+                    ]),
+              ),
+            ),
             // l'evolution du loup et le bouton jouer
             Positioned(
               left: 24,
               right: 24,
-              bottom: MediaQuery.of(context).padding.bottom + 26,
+              bottom: MediaQuery.of(context).padding.bottom + 96,
               child: Column(mainAxisSize: MainAxisSize.min, children: [
                 Container(
                   padding: const EdgeInsets.fromLTRB(14, 8, 14, 10),
