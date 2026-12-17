@@ -1004,43 +1004,67 @@ class _AventureState extends State<Aventure>
     dessinerMascotte(cv);
   }
 
+  // les couleurs du plateau suivent le decor : sable clair a la ferme,
+  // peche au verger, miel au coucher de soleil
+  List<Color> get palette => switch (fond) {
+        'f_verger' => const [
+            Color(0xFFFBE3C8), Color(0xFFF3D2AE), Color(0xFFB8733A), Color(0xFF7A4520)
+          ],
+        'f_soir' => const [
+            Color(0xFFF8DDB0), Color(0xFFEFC98E), Color(0xFFA9652E), Color(0xFF6E3A18)
+          ],
+        _ => const [
+            Color(0xFFF7EBCB), Color(0xFFECDBB0), Color(0xFFB27A42), Color(0xFF74471F)
+          ],
+      };
+
   void dessinerPlateau(Canvas cv) {
     final w = niv.w;
+    final pal = palette;
     final cadre = Path();
     for (var i = 0; i < w * niv.h; i++) {
       if (!niv.forme[i]) continue;
       cadre.addRRect(RRect.fromRectAndRadius(
-          Rect.fromCenter(center: centre(i), width: c * 1.14, height: c * 1.14),
+          Rect.fromCenter(center: centre(i), width: c * 1.16, height: c * 1.16),
           Radius.circular(c * .3)));
     }
-    // une lueur douce autour du plateau
+    // l'ombre du plateau sur l'herbe
     cv.drawPath(
-        cadre,
+        cadre.shift(Offset(0, c * .14)),
         Paint()
-          ..color = const Color(0x5560C8FF)
-          ..maskFilter = MaskFilter.blur(BlurStyle.normal, c * .35));
-    cv.drawPath(cadre, Paint()..color = const Color(0xE60B1230));
+          ..color = const Color(0x55203010)
+          ..maskFilter = MaskFilter.blur(BlurStyle.normal, c * .22));
+    // un cadre en bois clair, comme les barrieres de la ferme
+    cv.drawPath(cadre, Paint()..color = pal[2]);
     cv.drawPath(
         cadre,
         Paint()
           ..style = PaintingStyle.stroke
-          ..strokeWidth = c * .05
-          ..color = const Color(0x8899D8FF));
-    // des cases sombres et simples, en damier tres leger
-    final a = Paint()..color = const Color(0xFF1A2452);
-    final b = Paint()..color = const Color(0xFF212C61);
-    final reflet = Paint()..color = const Color(0x14FFFFFF);
+          ..strokeWidth = c * .06
+          ..color = pal[3]);
+    cv.drawPath(
+        cadre.shift(Offset(0, -c * .03)),
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = c * .03
+          ..color = const Color(0x55FFFFFF));
+    // les cases : un sable doux en damier, legerement bombe
     for (var i = 0; i < w * niv.h; i++) {
       if (!niv.forme[i]) continue;
-      final r = Rect.fromCenter(center: centre(i), width: c * .94, height: c * .94);
-      cv.drawRRect(RRect.fromRectAndRadius(r, Radius.circular(c * .2)),
-          ((i % w) + (i ~/ w)).isEven ? a : b);
+      final r = Rect.fromCenter(center: centre(i), width: c * .96, height: c * .96);
+      final base = ((i % w) + (i ~/ w)).isEven ? pal[0] : pal[1];
       cv.drawRRect(
-          RRect.fromRectAndRadius(
-              Rect.fromLTWH(r.left + c * .06, r.top + c * .05, r.width - c * .12,
-                  r.height * .35),
-              Radius.circular(c * .15)),
-          reflet);
+          RRect.fromRectAndRadius(r, Radius.circular(c * .18)),
+          Paint()
+            ..shader = ui.Gradient.linear(r.topCenter, r.bottomCenter, [
+              Color.lerp(base, Colors.white, .25)!,
+              base,
+              Color.lerp(base, const Color(0xFF8A5A2B), .12)!,
+            ], const [
+              0,
+              .45,
+              1
+            ]));
     }
   }
 
@@ -1062,6 +1086,23 @@ class _AventureState extends State<Aventure>
     cv.clipRect(Rect.fromLTRB(ox + bx0 * c - c * .1, oy + by0 * c - c * .1,
         ox + (bx1 + 1) * c + c * .1, oy + (by1 + 1) * c + c * .1));
     final ind = indice;
+    final ombre = Paint()
+      ..color = const Color(0x40553010)
+      ..maskFilter = MaskFilter.blur(BlurStyle.normal, c * .05);
+    for (var i = 0; i < w * niv.h; i++) {
+      final q = g.p[i];
+      if (q == null || q.estObstacle) continue;
+      final sol = versEcran(positionDe(q, i));
+      var haut = 0.0;
+      final v = (t + q.id * .37) % 7.0;
+      if (q.estAnimal && q.prison == sansPrison && v < .45) haut = sin(v / .45 * pi);
+      final sj = sauts[q.id];
+      if (sj != null && t - sj < .6) haut = max(haut, sin((t - sj) / .6 * pi) * 1.5);
+      final l = c * .62 * (1 - haut * .25);
+      cv.drawOval(
+          Rect.fromCenter(center: sol + Offset(0, c * .36), width: l, height: l * .26),
+          ombre);
+    }
     for (var i = 0; i < w * niv.h; i++) {
       final q = g.p[i];
       if (q == null) continue;
