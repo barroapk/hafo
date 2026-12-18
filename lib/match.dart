@@ -835,6 +835,141 @@ const modeles = <(String, List<String>, int, int)>[
   ], 7, 0),
 ];
 
+// toutes les cases du plateau se touchent-elles ?
+bool connexe(List<bool> f, int w, int h) {
+  final cs = [for (var c = 0; c < w * h; c++) if (f[c]) c];
+  if (cs.isEmpty) return false;
+  final vu = {cs.first};
+  final pile = [cs.first];
+  while (pile.isNotEmpty) {
+    final c = pile.removeLast();
+    final x = c % w, y = c ~/ w;
+    for (final d in [
+      if (y > 0) c - w,
+      if (y < h - 1) c + w,
+      if (x > 0) c - 1,
+      if (x < w - 1) c + 1
+    ]) {
+      if (f[d] && vu.add(d)) pile.add(d);
+    }
+  }
+  return vu.length == cs.length;
+}
+
+// des formes sans fin : on taille le rectangle, toujours symetriquement
+// (coins en marches, encoches, flancs creuses, trous, creneaux, ruisseau)
+List<bool> formeLibre(Random r, int n, int w, int h, {bool murs = false}) {
+  for (var essai = 0; essai < 50; essai++) {
+    final f = List<bool>.filled(w * h, true);
+    void ote(int x, int y) {
+      if (x < 0 || y < 0 || x >= w || y >= h) return;
+      f[y * w + x] = false;
+      f[y * w + w - 1 - x] = false;
+    }
+
+    // les premiers niveaux : un petit plateau
+    if (n <= 3) {
+      for (var c = 0; c < w * h; c++) {
+        if (c % w == 0 || c % w == w - 1 || c ~/ w == 0 || c ~/ w == h - 1) {
+          f[c] = false;
+        }
+      }
+    }
+    final ops = 1 + r.nextInt(n <= 3 ? 1 : (n <= 10 ? 2 : 3));
+    for (var o = 0; o < ops; o++) {
+      var k = r.nextInt(8);
+      // avec des murs d'obstacles, pas de trous sous les murs
+      if (murs && (k == 4 || k == 5 || k == 7)) k = const [0, 2, 6, 1][r.nextInt(4)];
+      switch (k) {
+        case 0 || 1: // les coins (haut ou bas), en marches ou en bloc
+          final a = 1 + r.nextInt(3), b = 1 + r.nextInt(3);
+          final marches = r.nextBool();
+          for (var y = 0; y < b; y++) {
+            for (var x = 0; x < a; x++) {
+              if (!marches || x + y < max(a, b)) ote(x, k == 0 ? y : h - 1 - y);
+            }
+          }
+        case 2 || 3: // une encoche au milieu (haut ou bas)
+          final cc = r.nextInt(2), d = 1 + r.nextInt(2);
+          for (var y = 0; y < d; y++) {
+            for (var x = 4 - cc; x <= 4; x++) {
+              ote(x, k == 2 ? y : h - 1 - y);
+            }
+          }
+        case 4: // les flancs creuses
+          final kk = 1 + r.nextInt(2), y0 = 1 + r.nextInt(4);
+          final y1 = y0 + 1 + r.nextInt(4);
+          for (var y = y0; y <= min(h - 2, y1); y++) {
+            for (var x = 0; x < kk; x++) {
+              ote(x, y);
+            }
+          }
+        case 5: // des trous symetriques
+          for (var i = 0, nb = 1 + r.nextInt(2); i < nb; i++) {
+            ote(1 + r.nextInt(3), 2 + r.nextInt(6));
+          }
+        case 6: // des creneaux, comme un chateau
+          for (var x = 0; x < w; x += 2) {
+            ote(x, 0);
+          }
+        default: // un ruisseau au milieu
+          final y0 = 1 + r.nextInt(4), y1 = y0 + 1 + r.nextInt(4);
+          for (var y = y0; y <= min(h - 2, y1); y++) {
+            ote(4, y);
+          }
+      }
+    }
+    final nb = f.where((b) => b).length;
+    if (nb >= (n <= 3 ? 36 : 52) && connexe(f, w, h)) return f;
+  }
+  return List<bool>.filled(w * h, true);
+}
+
+// un grand mur d'obstacles qui dessine une forme (le bas, les flancs,
+// une pyramide, un U, une colonne, un damier, un V, un bas avec couloir).
+// Dehors des buissons ou des rochers, dedans des caisses plus solides.
+// Renvoie les obstacles et le motif.
+(List<int>, int) mursDe(Random r, List<bool> f, int w, int h, int sorte) {
+  var z = List<bool>.filled(w * h, false);
+  var motif = 0;
+  final cases = f.where((b) => b).length;
+  for (var essai = 0; essai < 30; essai++) {
+    motif = r.nextInt(8);
+    final a = r.nextInt(3);
+    bool dans(int x, int y) {
+      final dx = (x - 4).abs();
+      return switch (motif) {
+        0 => y >= h - 3 - a,
+        1 => dx >= 3 - min(a, 1) && y >= 2 + a,
+        2 => y >= h - 5 + dx * .5 + a * .5 && y >= 4,
+        3 => y >= h - 2 - a || dx >= 4,
+        4 => dx <= 1 + a ~/ 2 && y >= 4,
+        5 => y >= 4 && (x + y).isEven && y >= h - 4 - a,
+        6 => y >= 3 + dx && y >= 4 + a ~/ 2 && y >= h - 6,
+        _ => y >= h - 3 - a && dx != a,
+      };
+    }
+
+    z = [for (var c = 0; c < w * h; c++) f[c] && dans(c % w, c ~/ w)];
+    final nz = z.where((b) => b).length;
+    if (nz >= 10 && nz <= min(48, cases ~/ 2) && cases - nz >= 36) break;
+  }
+  final theme = r.nextInt(2); // buissons ou rochers
+  final obst = List<int>.filled(w * h, 0);
+  for (var c = 0; c < w * h; c++) {
+    if (!z[c]) continue;
+    final x = c % w, y = c ~/ w;
+    final bord = [
+      if (y > 0) c - w,
+      if (y < h - 1) c + w,
+      if (x > 0) c - 1,
+      if (x < w - 1) c + 1
+    ].any((d) => f[d] && !z[d]);
+    obst[c] = (sorte >= 2 && !bord ? caisse : theme) + 1;
+  }
+  return (obst, motif);
+}
+
 NiveauA fabriquerA(int n) {
   const w = 9, h = 10;
   final r = Random(n * 7919 + 31);
@@ -861,13 +996,13 @@ NiveauA fabriquerA(int n) {
   ];
   // un plateau dessine (une fois sur deux a partir du niveau 9)
   (String, List<String>, int, int)? modele;
-  if (n >= 9 && objectif != Objectif.animaux && r.nextBool()) {
+  if (n >= 9 && objectif != Objectif.animaux && r.nextInt(4) == 0) {
     final ok = [
       for (final m in modeles)
         if ((objectif == Objectif.obstacles ? m.$3 : m.$4) > 0) m
     ];
     modele = ok[r.nextInt(ok.length)];
-  } else if (n >= 9 && r.nextInt(3) == 0) {
+  } else if (n >= 9 && r.nextInt(6) == 0) {
     // seulement sa forme, pour liberer des animaux
     final m = modeles[r.nextInt(modeles.length)];
     modele = (m.$1, m.$2, 0, 0);
@@ -875,7 +1010,10 @@ NiveauA fabriquerA(int n) {
   final lignes = modele?.$2;
   final forme = lignes != null
       ? [for (final l in lignes) for (var i = 0; i < w; i++) l[i] != '#']
-      : formeDe(n <= 4 ? 0 : r.nextInt(14), w, h);
+      : r.nextInt(5) == 0 && n > 3
+          ? formeDe(r.nextInt(14), w, h)
+          : formeLibre(r, n, w, h,
+              murs: objectif == Objectif.obstacles);
   final part = forme.where((b) => b).length / 90;
   // vitesse d'un joueur moyen (mesuree en simulation)
   final ppc = const {5: 1971, 6: 1284, 7: 898}[nc]! * part; // points / coup
@@ -931,6 +1069,15 @@ NiveauA fabriquerA(int n) {
       final besoin = (nc <= 5 ? 7 + .3 * pv : 8 + .6 * pv) * 1.3;
       coups = (besoin / kd).ceil().clamp(10, 40);
       quantite = prisons.where((x) => x > 0).length;
+    case Objectif.obstacles when r.nextInt(4) != 0:
+      // un grand mur a casser (mesure : 4 coups + 1/2 coup par couche)
+      final (o, motif) = mursDe(r, forme, w, h, sorte);
+      obst.setAll(0, o);
+      final pv = obst.fold<int>(0, (a, b) => a + (b > 0 ? vieObstacles[b - 1] : 0));
+      final besoin =
+          (4 + .5 * pv) * (motif == 6 ? 1.15 : 1) * (nc <= 5 ? .75 : 1);
+      coups = (besoin / kd).ceil().clamp(12, 45);
+      quantite = obst.where((x) => x > 0).length;
     case Objectif.obstacles:
       const nombre = [6, 9, 12, 15, 18];
       final voulu = nombre[sorte] + r.nextInt(3);

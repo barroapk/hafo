@@ -1090,13 +1090,13 @@ class _AventureState extends State<Aventure>
   // peche au verger, miel au coucher de soleil
   List<Color> get palette => switch (fond) {
         'f_verger' => const [
-            Color(0xFFFBE3C8), Color(0xFFF3D2AE), Color(0xFFB8733A), Color(0xFF7A4520)
+            Color(0xFFDDF1FF), Color(0xFFC9E5FA), Color(0xFFB8733A), Color(0xFF7A4520)
           ],
         'f_soir' => const [
-            Color(0xFFF8DDB0), Color(0xFFEFC98E), Color(0xFFA9652E), Color(0xFF6E3A18)
+            Color(0xFFE6E2FF), Color(0xFFD3CDF7), Color(0xFFA9652E), Color(0xFF6E3A18)
           ],
         _ => const [
-            Color(0xFFF7EBCB), Color(0xFFECDBB0), Color(0xFFB27A42), Color(0xFF74471F)
+            Color(0xFFDCEFFC), Color(0xFFC6E2F7), Color(0xFFB27A42), Color(0xFF74471F)
           ],
       };
 
@@ -1363,7 +1363,7 @@ class _AventureState extends State<Aventure>
   void _dessinerPiece(Canvas cv, Piece q, Offset o, double gros, double sx,
       double sy, double angle,
       {double alpha = 1}) {
-    final taille = c * (q.estObstacle ? .96 : .92) * gros;
+    final taille = c * (q.estObstacle ? .96 : 1.04) * gros;
     if (q.special == loup) {
       // un arc-en-ciel qui tourne autour du Loup Blanc
       cv.save();
@@ -1434,7 +1434,30 @@ class _AventureState extends State<Aventure>
     switch (q.prison) {
       case bulle:
         final b = 1 + .04 * sin(t * 3 + q.id);
-        poserImage(cv, 'o_bulle', r.inflate(taille * .08 * b), alpha: .9 * alpha);
+        final rb = taille * .47 * b;
+        cv.drawCircle(Offset.zero, rb,
+            Paint()..color = Color.fromRGBO(255, 255, 255, .18 * alpha));
+        cv.drawCircle(
+            Offset.zero,
+            rb,
+            Paint()
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = taille * .06
+              ..color = Color.fromRGBO(255, 255, 255, .95 * alpha));
+        cv.drawCircle(
+            Offset.zero,
+            rb + taille * .03,
+            Paint()
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = taille * .02
+              ..color = Color.fromRGBO(70, 140, 220, .8 * alpha));
+        // le reflet de la bulle
+        cv.drawOval(
+            Rect.fromCenter(
+                center: Offset(-rb * .45, -rb * .5),
+                width: rb * .45,
+                height: rb * .25),
+            Paint()..color = Color.fromRGBO(255, 255, 255, .9 * alpha));
       case glace:
         poserImage(cv, 'o_glace', r.inflate(taille * .02), alpha: .55 * alpha);
       case chaines:
